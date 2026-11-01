@@ -1,9 +1,9 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'dart:ui';
 import 'dart:isolate';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import '../../data/database/database_helper.dart';
+import 'budget_service.dart';
 
 @pragma('vm:entry-point')
 void notificationTapBackground(NotificationResponse notificationResponse) {
@@ -14,6 +14,15 @@ void notificationTapBackground(NotificationResponse notificationResponse) {
     final SendPort? sendPort = IsolateNameServer.lookupPortByName('budgify_refresh');
     if (sendPort != null) {
       sendPort.send('show_today_summary');
+    }
+    return;
+  }
+
+  if (notificationResponse.payload != null &&
+      notificationResponse.payload!.startsWith('budget_limit:')) {
+    final SendPort? sendPort = IsolateNameServer.lookupPortByName('budgify_refresh');
+    if (sendPort != null) {
+      sendPort.send(notificationResponse.payload);
     }
     return;
   }
@@ -49,6 +58,20 @@ class NotificationService {
       onDidReceiveNotificationResponse: onDidReceiveNotificationResponse,
       onDidReceiveBackgroundNotificationResponse: notificationTapBackground,
     );
+
+    final androidImplementation = flutterLocalNotificationsPlugin
+        .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>();
+    if (androidImplementation != null) {
+      await androidImplementation.createNotificationChannel(
+        const AndroidNotificationChannel(
+          BudgetService.channelId,
+          BudgetService.channelName,
+          description: BudgetService.channelDescription,
+          importance: Importance.max,
+        ),
+      );
+    }
   }
 
   static Future<void> showNotification({
@@ -170,6 +193,15 @@ class NotificationService {
       }
       return;
     }
+
+    if (notificationResponse.payload != null &&
+        notificationResponse.payload!.startsWith('budget_limit:')) {
+      final SendPort? sendPort = IsolateNameServer.lookupPortByName('budgify_refresh');
+      if (sendPort != null) {
+        sendPort.send(notificationResponse.payload);
+      }
+      return;
+    }
     
     if (notificationResponse.actionId != null) {
       handleAction(
@@ -230,6 +262,8 @@ class NotificationService {
           );
           if (updated > 0) {
             success = true;
+            // Check category budget limit after transaction categorization
+            await BudgetService().checkBudgetLimit(catId, db: db);
           } else {
             debugPrint("WARNING: DB update returned 0 rows affected for ID $transactionId");
           }

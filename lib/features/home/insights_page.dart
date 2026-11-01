@@ -120,8 +120,10 @@ class InsightsPage extends ConsumerWidget {
                   }
                   final totalExpense =
                       data.values.fold(0.0, (sum, item) => sum + item);
+                  final monthlySpending = ref.watch(categoryMonthlySpendingProvider);
 
                   return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Container(
                         padding: const EdgeInsets.symmetric(vertical: 20),
@@ -152,79 +154,123 @@ class InsightsPage extends ConsumerWidget {
                       const SizedBox(height: 24),
                       // Breakdown List
                       ...data.entries.map((entry) {
-                        final percentage = (entry.value / totalExpense * 100);
-                        final category = categories.firstWhere(
-                          (c) => c.name == entry.key,
-                          orElse: () => CategoryModel(id: 6, name: entry.key, icon: '📦', color: '0xFF9E9E9E')
-                        );
-                        final color = Color(int.parse(category.color.replaceAll('0x', ''), radix: 16));
+                            final percentage = (entry.value / totalExpense * 100);
+                            final category = categories.firstWhere(
+                              (c) => c.name == entry.key,
+                              orElse: () => CategoryModel(id: 6, name: entry.key, icon: '📦', color: '0xFF9E9E9E')
+                            );
+                            final color = Color(int.parse(category.color.replaceAll('0x', ''), radix: 16));
+                            final monthSpent = monthlySpending[category.id] ?? entry.value;
+                            final bool isBudgetReached = category.hasBudget && (entry.value >= category.monthlyLimit! || monthSpent >= category.monthlyLimit!);
+                            final Color itemBgColor = isBudgetReached
+                                ? (isDarkMode
+                                    ? Color.alphaBlend(const Color(0xFFE53935).withValues(alpha: 0.22), cardColor)
+                                    : Color.alphaBlend(const Color(0xFFE53935).withValues(alpha: 0.12), cardColor))
+                                : cardColor;
 
-                        return Container(
-                          margin: const EdgeInsets.only(bottom: 12),
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: cardColor,
-                            borderRadius: BorderRadius.circular(20),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withOpacity(0.02),
-                                blurRadius: 8,
-                                spreadRadius: 1,
-                              )
-                            ],
-                          ),
-                          child: Row(
-                            children: [
-                              CircleAvatar(
-                                backgroundColor: color.withOpacity(0.15),
-                                radius: 24,
-                                child: Text(category.icon, style: const TextStyle(fontSize: 20)),
-                              ),
-                              const SizedBox(width: 16),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(entry.key,
-                                        style: TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 16,
-                                            color: textColor)),
-                                    const SizedBox(height: 8),
-                                    ClipRRect(
-                                      borderRadius: BorderRadius.circular(4),
-                                      child: LinearProgressIndicator(
-                                        value: percentage / 100,
-                                        backgroundColor: theme.brightness == Brightness.dark ? Colors.grey[800] : Colors.grey[200],
-                                        color: color,
-                                        minHeight: 6,
+                        return GestureDetector(
+                          onTap: () => _showCategoryTransactions(context, ref, category),
+                          child: Container(
+                            margin: const EdgeInsets.only(bottom: 12),
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              color: itemBgColor,
+                              borderRadius: BorderRadius.circular(20),
+                              border: isBudgetReached
+                                  ? Border.all(
+                                      color: const Color(0xFFE53935).withValues(alpha: 0.40),
+                                      width: 1.5,
+                                    )
+                                  : null,
+                              boxShadow: [
+                                BoxShadow(
+                                  color: isBudgetReached
+                                      ? const Color(0xFFE53935).withValues(alpha: 0.06)
+                                      : Colors.black.withOpacity(0.02),
+                                  blurRadius: 8,
+                                  spreadRadius: 1,
+                                )
+                              ],
+                            ),
+                            child: Row(
+                              children: [
+                                CircleAvatar(
+                                  backgroundColor: isBudgetReached
+                                      ? const Color(0xFFE53935).withValues(alpha: 0.2)
+                                      : color.withOpacity(0.15),
+                                  radius: 24,
+                                  child: Text(category.icon, style: const TextStyle(fontSize: 20)),
+                                ),
+                                const SizedBox(width: 16),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Text(entry.key,
+                                              style: TextStyle(
+                                                  fontWeight: FontWeight.bold,
+                                                  fontSize: 16,
+                                                  color: textColor)),
+                                          if (isBudgetReached) ...[
+                                            const SizedBox(width: 6),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFE53935).withValues(alpha: 0.15),
+                                                borderRadius: BorderRadius.circular(6),
+                                              ),
+                                              child: Text(
+                                                entry.value > category.monthlyLimit! ? 'Exceeded' : 'Limit Reached',
+                                                style: const TextStyle(
+                                                  color: Color(0xFFD32F2F),
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.bold,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ],
                                       ),
+                                      const SizedBox(height: 8),
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(4),
+                                        child: LinearProgressIndicator(
+                                          value: percentage / 100,
+                                          backgroundColor: theme.brightness == Brightness.dark ? Colors.grey[800] : Colors.grey[200],
+                                          color: isBudgetReached ? const Color(0xFFE53935) : color,
+                                          minHeight: 6,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 16),
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Text(
+                                      '${AppStrings.currency}${entry.value.toStringAsFixed(0)}',
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 16,
+                                          color: isBudgetReached ? const Color(0xFFD32F2F) : textColor),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      category.hasBudget
+                                          ? '${percentage.toStringAsFixed(1)}% • Max ₹${category.monthlyLimit!.toStringAsFixed(0)}'
+                                          : '${percentage.toStringAsFixed(1)}%',
+                                      style: TextStyle(
+                                          color: isBudgetReached ? const Color(0xFFE53935) : Colors.grey[500],
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w500),
                                     ),
                                   ],
                                 ),
-                              ),
-                              const SizedBox(width: 16),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  Text(
-                                    '${AppStrings.currency}${entry.value.toStringAsFixed(0)}',
-                                    style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 16,
-                                        color: textColor),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    '${percentage.toStringAsFixed(1)}%',
-                                    style: TextStyle(
-                                        color: Colors.grey[500],
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w500),
-                                  ),
-                                ],
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         );
                       }),
@@ -261,6 +307,135 @@ class InsightsPage extends ConsumerWidget {
           ),
         ),
       ),
+    );
+  }
+
+  void _showCategoryTransactions(BuildContext context, WidgetRef ref, CategoryModel category) {
+    final expensesAsync = ref.watch(filteredExpensesProvider);
+    final isDarkMode = ref.watch(themeProvider) == ThemeMode.dark;
+    final cardColor = isDarkMode ? const Color(0xFF1E1E1E) : AppColors.cardBackground;
+    final textColor = isDarkMode ? Colors.white : AppColors.textDark;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) {
+        return Container(
+          height: MediaQuery.of(context).size.height * 0.6,
+          decoration: BoxDecoration(
+            color: isDarkMode ? const Color(0xFF121212) : Colors.white,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: Colors.grey.withOpacity(0.3),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  CircleAvatar(
+                    backgroundColor: Color(int.parse(category.color.replaceAll('0x', ''), radix: 16)).withOpacity(0.15),
+                    radius: 20,
+                    child: Text(category.icon, style: const TextStyle(fontSize: 18)),
+                  ),
+                  const SizedBox(width: 12),
+                  Text('${category.name} Expenses',
+                      style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                          color: textColor)),
+                ],
+              ),
+              const SizedBox(height: 20),
+              Expanded(
+                child: expensesAsync.when(
+                  data: (transactions) {
+                    final categoryTransactions = transactions
+                        .where((t) => t.categoryId == category.id)
+                        .toList();
+                    categoryTransactions.sort((a, b) => b.amount.compareTo(a.amount));
+
+                    if (categoryTransactions.isEmpty) {
+                      return const Center(child: Text('No expenses found for this category', style: TextStyle(color: Colors.grey)));
+                    }
+
+                    return ListView.builder(
+                      itemCount: categoryTransactions.length,
+                      itemBuilder: (context, index) {
+                        final tx = categoryTransactions[index];
+                        final formatter = DateFormat('MMM d, yyyy');
+                        
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: cardColor,
+                            borderRadius: BorderRadius.circular(16),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withOpacity(0.02),
+                                blurRadius: 8,
+                                spreadRadius: 1,
+                              )
+                            ],
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    tx.merchant,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 16,
+                                      color: textColor,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    formatter.format(tx.timestamp),
+                                    style: TextStyle(
+                                      color: Colors.grey[500],
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              Text(
+                                '${AppStrings.currency}${tx.amount.toStringAsFixed(2)}',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 16,
+                                  color: AppColors.expense,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    );
+                  },
+                  loading: () => const Center(child: CircularProgressIndicator()),
+                  error: (e, _) => Center(child: Text('Error loading expenses: $e')),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 

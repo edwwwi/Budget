@@ -21,7 +21,7 @@ class DatabaseHelper {
     String path = join(await getDatabasesPath(), 'budgify.db');
     return await openDatabase(
       path,
-      version: 3,
+      version: 4,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
     );
@@ -36,6 +36,10 @@ class DatabaseHelper {
         color TEXT NOT NULL,
         is_default INTEGER DEFAULT 0,
         is_favorite INTEGER DEFAULT 0,
+        monthly_limit REAL,
+        budget_enabled INTEGER DEFAULT 0,
+        budget_alert_state TEXT DEFAULT 'NONE',
+        budget_alert_month TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )
@@ -186,6 +190,12 @@ class DatabaseHelper {
       await db.execute('CREATE INDEX idx_category_id ON transactions (category_id)');
       await db.execute('CREATE INDEX idx_type ON transactions (type)');
     }
+    if (oldVersion < 4) {
+      await db.execute('ALTER TABLE categories ADD COLUMN monthly_limit REAL');
+      await db.execute('ALTER TABLE categories ADD COLUMN budget_enabled INTEGER DEFAULT 0');
+      await db.execute("ALTER TABLE categories ADD COLUMN budget_alert_state TEXT DEFAULT 'NONE'");
+      await db.execute('ALTER TABLE categories ADD COLUMN budget_alert_month TEXT');
+    }
   }
 
   // --- Category Methods ---
@@ -199,6 +209,19 @@ class DatabaseHelper {
     Database db = await database;
     final List<Map<String, dynamic>> maps = await db.query('categories');
     return List.generate(maps.length, (i) => CategoryModel.fromMap(maps[i]));
+  }
+
+  Future<CategoryModel?> getCategoryById(int id) async {
+    Database db = await database;
+    final List<Map<String, dynamic>> maps = await db.query(
+      'categories',
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    if (maps.isNotEmpty) {
+      return CategoryModel.fromMap(maps.first);
+    }
+    return null;
   }
 
   Future<int> updateCategory(CategoryModel category) async {
@@ -217,6 +240,51 @@ class DatabaseHelper {
       'categories',
       where: 'id = ?',
       whereArgs: [id],
+    );
+  }
+
+  Future<double> getCategoryMonthlySpending(
+    int categoryId,
+    DateTime startOfMonth,
+    DateTime endOfMonth, {
+    Database? db,
+  }) async {
+    final Database targetDb = db ?? await database;
+    final result = await targetDb.rawQuery('''
+      SELECT SUM(amount) as total FROM transactions
+      WHERE category_id = ?
+        AND type = 'DEBIT'
+        AND is_categorized = 1
+        AND timestamp >= ?
+        AND timestamp <= ?
+    ''', [
+      categoryId,
+      startOfMonth.toIso8601String(),
+      endOfMonth.toIso8601String(),
+    ]);
+
+    if (result.isNotEmpty && result.first['total'] != null) {
+      return (result.first['total'] as num).toDouble();
+    }
+    return 0.0;
+  }
+
+  Future<void> updateCategoryBudgetAlert(
+    int categoryId, {
+    required String state,
+    required String? month,
+    Database? db,
+  }) async {
+    final Database targetDb = db ?? await database;
+    await targetDb.update(
+      'categories',
+      {
+        'budget_alert_state': state,
+        'budget_alert_month': month,
+        'updated_at': DateTime.now().toIso8601String(),
+      },
+      where: 'id = ?',
+      whereArgs: [categoryId],
     );
   }
 

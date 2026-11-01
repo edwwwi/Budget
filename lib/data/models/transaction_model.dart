@@ -59,22 +59,28 @@ class TransactionModel {
 
   factory TransactionModel.fromMap(Map<String, dynamic> map) {
     return TransactionModel(
-      id: map['id'],
-      amount: map['amount'],
-      merchant: map['merchant'],
-      timestamp: DateTime.parse(map['timestamp']),
-      type: map['type'],
-      categoryId: map['category_id'] ?? 6, // Default to 'Other' ID if null
+      id: map['id'] as int?,
+      amount: (map['amount'] as num?)?.toDouble() ?? 0.0,
+      merchant: map['merchant']?.toString() ?? 'Unknown',
+      timestamp: map['timestamp'] != null
+          ? (DateTime.tryParse(map['timestamp'].toString()) ?? DateTime.now())
+          : DateTime.now(),
+      type: map['type']?.toString() ?? 'DEBIT',
+      categoryId: map['category_id'] != null ? (map['category_id'] as num).toInt() : 6,
       isCategorized: map['is_categorized'] == 1,
-      smsBody: map['sms_body'],
-      accountNumber: map['account_number'],
-      balance: map['balance'],
-      referenceId: map['reference_id'],
-      source: map['source'],
-      smsHash: map['sms_hash'],
-      note: map['note'],
-      createdAt: DateTime.parse(map['created_at']),
-      updatedAt: DateTime.parse(map['updated_at']),
+      smsBody: map['sms_body']?.toString() ?? '',
+      accountNumber: map['account_number']?.toString(),
+      balance: map['balance'] != null ? (map['balance'] as num).toDouble() : null,
+      referenceId: map['reference_id']?.toString(),
+      source: map['source']?.toString() ?? 'MANUAL',
+      smsHash: map['sms_hash']?.toString(),
+      note: map['note']?.toString(),
+      createdAt: map['created_at'] != null
+          ? (DateTime.tryParse(map['created_at'].toString()) ?? DateTime.now())
+          : DateTime.now(),
+      updatedAt: map['updated_at'] != null
+          ? (DateTime.tryParse(map['updated_at'].toString()) ?? DateTime.now())
+          : DateTime.now(),
     );
   }
 

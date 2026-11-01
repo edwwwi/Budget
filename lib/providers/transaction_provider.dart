@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/models/transaction_model.dart';
 import '../data/models/category_model.dart';
 import '../data/repositories/transaction_repository.dart';
+import '../core/services/budget_service.dart';
 import 'categories_provider.dart';
 
 enum TimeFilter { today, month, custom }
@@ -65,16 +66,48 @@ class TransactionNotifier extends AsyncNotifier<List<TransactionModel>> {
   Future<void> addTransaction(TransactionModel transaction) async {
     await _repository.addTransaction(transaction);
     ref.invalidateSelf(); // Refresh list
+    if (transaction.type == 'DEBIT' && transaction.isCategorized) {
+      await BudgetService().checkBudgetLimit(transaction.categoryId);
+    }
   }
 
   Future<void> updateTransaction(TransactionModel transaction) async {
+    final oldList = state.value;
+    int? oldCategoryId;
+    if (oldList != null && transaction.id != null) {
+      final index = oldList.indexWhere((t) => t.id == transaction.id);
+      if (index != -1) {
+        oldCategoryId = oldList[index].categoryId;
+      }
+    }
+
     await _repository.updateTransaction(transaction);
     ref.invalidateSelf();
+
+    if (transaction.type == 'DEBIT' && transaction.isCategorized) {
+      await BudgetService().checkBudgetLimit(transaction.categoryId);
+    }
+    if (oldCategoryId != null && oldCategoryId != transaction.categoryId) {
+      await BudgetService().checkBudgetLimit(oldCategoryId);
+    }
   }
 
   Future<void> deleteTransaction(int id) async {
+    final oldList = state.value;
+    int? deletedCategoryId;
+    if (oldList != null) {
+      final index = oldList.indexWhere((t) => t.id == id);
+      if (index != -1) {
+        deletedCategoryId = oldList[index].categoryId;
+      }
+    }
+
     await _repository.deleteTransaction(id);
     ref.invalidateSelf();
+
+    if (deletedCategoryId != null) {
+      await BudgetService().checkBudgetLimit(deletedCategoryId);
+    }
   }
 
   Future<void> categorizeTransaction(int id, int categoryId) async {
@@ -88,10 +121,35 @@ class TransactionNotifier extends AsyncNotifier<List<TransactionModel>> {
         );
         await _repository.updateTransaction(transaction);
         ref.invalidateSelf();
+        await BudgetService().checkBudgetLimit(categoryId);
       }
     }
   }
 }
+
+// Current month's categorized DEBIT spending per category for instant reactive UI
+final categoryMonthlySpendingProvider = Provider<Map<int, double>>((ref) {
+  final transactions = ref.watch(transactionListProvider);
+  final now = DateTime.now();
+  final startOfMonth = DateTime(now.year, now.month, 1);
+  final endOfMonth = DateTime(now.year, now.month + 1, 0, 23, 59, 59);
+
+  return transactions.maybeWhen(
+    data: (list) {
+      final Map<int, double> spending = {};
+      for (var t in list) {
+        if (t.type == 'DEBIT' &&
+            t.isCategorized &&
+            t.timestamp.isAfter(startOfMonth.subtract(const Duration(seconds: 1))) &&
+            t.timestamp.isBefore(endOfMonth.add(const Duration(seconds: 1)))) {
+          spending[t.categoryId] = (spending[t.categoryId] ?? 0.0) + t.amount;
+        }
+      }
+      return spending;
+    },
+    orElse: () => {},
+  );
+});
 
 // Filtered and Categorized Transactions ONLY (Expenses)
 final filteredExpensesProvider = Provider<AsyncValue<List<TransactionModel>>>((ref) {

@@ -16,6 +16,7 @@ class EditCategoryScreen extends ConsumerStatefulWidget {
 class _EditCategoryScreenState extends ConsumerState<EditCategoryScreen> {
   late TextEditingController _nameController;
   late TextEditingController _iconController;
+  late TextEditingController _limitController;
   late String _selectedColor;
 
   final List<String> _colors = [
@@ -36,6 +37,12 @@ class _EditCategoryScreenState extends ConsumerState<EditCategoryScreen> {
     super.initState();
     _nameController = TextEditingController(text: widget.category?.name ?? '');
     _iconController = TextEditingController(text: widget.category?.icon ?? '⭐');
+    final currentLimit = widget.category?.monthlyLimit;
+    _limitController = TextEditingController(
+      text: (currentLimit != null && currentLimit > 0)
+          ? currentLimit.toStringAsFixed(0)
+          : '',
+    );
     _selectedColor = widget.category?.color ?? _colors[0];
   }
 
@@ -43,6 +50,7 @@ class _EditCategoryScreenState extends ConsumerState<EditCategoryScreen> {
   void dispose() {
     _nameController.dispose();
     _iconController.dispose();
+    _limitController.dispose();
     super.dispose();
   }
 
@@ -57,6 +65,9 @@ class _EditCategoryScreenState extends ConsumerState<EditCategoryScreen> {
       return;
     }
 
+    final double? limit = double.tryParse(_limitController.text.trim());
+    final bool hasValidLimit = limit != null && limit > 0;
+
     final newCategory = CategoryModel(
       id: widget.category?.id,
       name: name,
@@ -64,6 +75,10 @@ class _EditCategoryScreenState extends ConsumerState<EditCategoryScreen> {
       color: _selectedColor,
       isDefault: widget.category?.isDefault ?? false,
       isFavorite: widget.category?.isFavorite ?? false,
+      monthlyLimit: hasValidLimit ? limit : null,
+      budgetEnabled: hasValidLimit,
+      budgetAlertState: widget.category?.budgetAlertState ?? 'NONE',
+      budgetAlertMonth: widget.category?.budgetAlertMonth,
       createdAt: widget.category?.createdAt ?? DateTime.now(),
       updatedAt: DateTime.now(),
     );
@@ -72,6 +87,13 @@ class _EditCategoryScreenState extends ConsumerState<EditCategoryScreen> {
       ref.read(categoriesProvider.notifier).addCategory(newCategory);
     } else {
       ref.read(categoriesProvider.notifier).updateCategory(newCategory);
+      if (newCategory.id != null) {
+        ref.read(categoriesProvider.notifier).updateCategoryBudget(
+          newCategory.id!,
+          hasValidLimit ? limit : null,
+          hasValidLimit,
+        );
+      }
     }
 
     Navigator.pop(context);
@@ -128,6 +150,23 @@ class _EditCategoryScreenState extends ConsumerState<EditCategoryScreen> {
                 hintText: 'e.g., 💊',
               ),
               maxLength: 2,
+            ),
+            const SizedBox(height: 24),
+            const Text('Monthly Spending Limit (Optional)', style: TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _limitController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                filled: true,
+                fillColor: Colors.white,
+                prefixText: '₹ ',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide.none,
+                ),
+                hintText: 'e.g. 3000 (Leave empty for no limit)',
+              ),
             ),
             const SizedBox(height: 24),
             const Text('Category Color', style: TextStyle(fontWeight: FontWeight.bold)),

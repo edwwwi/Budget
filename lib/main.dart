@@ -70,7 +70,7 @@ class BudifyApp extends ConsumerStatefulWidget {
 }
 
 class _BudifyAppState extends ConsumerState<BudifyApp> {
-  ReceivePort _port = ReceivePort();
+  final ReceivePort _port = ReceivePort();
 
   @override
   void initState() {
@@ -86,6 +86,8 @@ class _BudifyAppState extends ConsumerState<BudifyApp> {
       } else if (data == 'show_today_summary') {
         ref.read(timeFilterProvider.notifier).state = TimeFilter.today;
         navigatorKey.currentState?.popUntil((route) => route.isFirst);
+      } else if (data is String && data.startsWith('budget_limit:')) {
+        ref.read(transactionListProvider.notifier).refresh();
       }
     });
   }

@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../providers/transaction_provider.dart';
 import '../../data/models/transaction_model.dart';
-import '../../core/theme.dart';
 import '../../core/constants.dart';
 import '../../providers/categories_provider.dart';
 import '../../data/models/category_model.dart';

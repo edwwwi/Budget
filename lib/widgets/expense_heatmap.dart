@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../providers/transaction_provider.dart';
 import '../../core/constants.dart';
-import '../../core/theme.dart';
 import 'day_detail_modal.dart';
 
 class ExpenseHeatmap extends ConsumerWidget {

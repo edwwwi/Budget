@@ -2,6 +2,7 @@ import 'package:another_telephony/telephony.dart';
 import 'sms_parser.dart';
 import '../data/database/database_helper.dart';
 import '../core/services/notification_service.dart';
+import '../core/services/budget_service.dart';
 import 'package:flutter/foundation.dart';
 
 // Top-level function for background handling msg
@@ -66,6 +67,11 @@ Future<void> _processSms(SmsMessage message) async {
         amount: transaction.amount,
         merchant: transaction.merchant,
       );
+
+      // If auto-categorized, evaluate category budget limit
+      if (transaction.isCategorized && transaction.type == 'DEBIT') {
+        await BudgetService().checkBudgetLimit(transaction.categoryId);
+      }
     }
   }
 }

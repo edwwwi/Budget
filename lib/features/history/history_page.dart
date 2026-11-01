@@ -10,6 +10,7 @@ import '../../core/constants.dart';
 import '../../data/models/transaction_model.dart';
 import '../../data/models/category_model.dart';
 import '../../widgets/transaction_edit_sheet.dart';
+import '../../widgets/import_transactions_modal.dart';
 import '../settings/settings_screen.dart';
 
 class HistoryPage extends ConsumerStatefulWidget {
@@ -129,12 +130,26 @@ class _HistoryPageState extends ConsumerState<HistoryPage>
         elevation: 0,
         actions: [
           transactionsAsync.maybeWhen(
-            data: (transactions) => IconButton(
-              icon: const Icon(Icons.download, color: AppColors.textDark),
-              tooltip: 'Export to CSV',
-              onPressed: () => _exportTransactions(transactions, categories),
+            data: (transactions) => Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.upload_file, color: AppColors.textDark),
+                  tooltip: 'Import Transactions',
+                  onPressed: () => showImportTransactionsModal(context, ref),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.download, color: AppColors.textDark),
+                  tooltip: 'Export to CSV',
+                  onPressed: () => _exportTransactions(transactions, categories),
+                ),
+              ],
             ),
-            orElse: () => const SizedBox.shrink(),
+            orElse: () => IconButton(
+              icon: const Icon(Icons.upload_file, color: AppColors.textDark),
+              tooltip: 'Import Transactions',
+              onPressed: () => showImportTransactionsModal(context, ref),
+            ),
           ),
           IconButton(
             icon: const Icon(Icons.settings, color: AppColors.textDark),
