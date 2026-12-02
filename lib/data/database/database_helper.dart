@@ -1,7 +1,9 @@
+import 'dart:io';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
 import '../models/transaction_model.dart';
 import '../models/category_model.dart';
+import '../../core/services/database_backup_service.dart';
 
 class DatabaseHelper {
   static final DatabaseHelper _instance = DatabaseHelper._internal();
@@ -19,12 +21,39 @@ class DatabaseHelper {
 
   Future<Database> _initDatabase() async {
     String path = join(await getDatabasesPath(), 'budgify.db');
-    return await openDatabase(
+
+    // Safety-first: if an existing database file is present on disk, take an
+    // atomic file copy snapshot before opening/upgrading so no data is ever lost.
+    await _ensurePreOpenSnapshot(path);
+
+    final db = await openDatabase(
       path,
       version: 4,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
     );
+
+    // Non-blocking verified daily snapshot after open
+    DatabaseBackupService().createVerifiedBackup(db, path);
+    return db;
+  }
+
+  Future<void> _ensurePreOpenSnapshot(String dbPath) async {
+    try {
+      final dbFile = File(dbPath);
+      if (!await dbFile.exists() || await dbFile.length() == 0) return;
+      final backupDir = await DatabaseBackupService().getBackupDirectory();
+      if (backupDir == null) return;
+      final preOpenPath = join(backupDir.path, 'budgify_latest_preopen.db');
+      final tmpPath = '$preOpenPath.tmp';
+      await dbFile.copy(tmpPath);
+      final tmpFile = File(tmpPath);
+      if (await tmpFile.exists() && await tmpFile.length() > 0) {
+        await tmpFile.rename(preOpenPath);
+      }
+    } catch (_) {
+      // Never block DB open if backup dir is unavailable (e.g. unit tests/bg isolate).
+    }
   }
 
   Future<void> _onCreate(Database db, int version) async {

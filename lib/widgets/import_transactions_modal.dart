@@ -110,6 +110,9 @@ class _ImportTransactionsModalState
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
     return Container(
       padding: EdgeInsets.only(
         left: 20,
@@ -117,9 +120,9 @@ class _ImportTransactionsModalState
         top: 20,
         bottom: MediaQuery.of(context).viewInsets.bottom + 24,
       ),
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      decoration: BoxDecoration(
+        color: theme.cardColor,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       ),
       child: SingleChildScrollView(
         child: Column(
@@ -132,7 +135,7 @@ class _ImportTransactionsModalState
                 height: 4,
                 margin: const EdgeInsets.only(bottom: 16),
                 decoration: BoxDecoration(
-                  color: Colors.grey[300],
+                  color: colorScheme.outlineVariant,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -140,22 +143,22 @@ class _ImportTransactionsModalState
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Row(
+                Row(
                   children: [
-                    Icon(Icons.upload_file, color: AppColors.primary, size: 26),
-                    SizedBox(width: 10),
+                    const Icon(Icons.upload_file, color: AppColors.primary, size: 26),
+                    const SizedBox(width: 10),
                     Text(
                       'Import Transactions',
                       style: TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.bold,
-                        color: AppColors.textDark,
+                        color: colorScheme.onSurface,
                       ),
                     ),
                   ],
                 ),
                 IconButton(
-                  icon: const Icon(Icons.close),
+                  icon: Icon(Icons.close, color: colorScheme.onSurfaceVariant),
                   onPressed: () => Navigator.pop(context),
                 ),
               ],
@@ -163,7 +166,7 @@ class _ImportTransactionsModalState
             const SizedBox(height: 8),
             Text(
               'Restore your previously saved transactions from a CSV file (e.g. from the Budify CSV export) or JSON backup.',
-              style: TextStyle(color: Colors.grey[600], fontSize: 13),
+              style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 13),
             ),
             const SizedBox(height: 20),
             if (_isLoading)
@@ -231,13 +234,14 @@ class _ImportTransactionsModalState
                 TextField(
                   controller: _pasteController,
                   maxLines: 6,
+                  style: TextStyle(color: colorScheme.onSurface),
                   decoration: InputDecoration(
                     hintText: 'Paste CSV text here...\ne.g.\nDate,Amount,Merchant,Type,Category,Note\n2026-06-15 14:30:00,450.00,Swiggy,DEBIT,Food,Dinner',
                     filled: true,
-                    fillColor: const Color(0xFFF9F9FB),
+                    fillColor: colorScheme.surfaceContainerHighest,
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide(color: Colors.grey[300]!),
+                      borderSide: BorderSide(color: colorScheme.outlineVariant),
                     ),
                   ),
                 ),

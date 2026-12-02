@@ -20,7 +20,7 @@ class AppColors {
 }
 
 class AppStrings {
-  static const String appName = 'Budify';
+  static const String appName = 'Trackit';
   static const String currency =
       '₹'; // Assuming INR based on Federal Bank context
   static const String expenseDetected = 'Expense Detected';

@@ -15,15 +15,23 @@ class ManageCategoriesScreen extends ConsumerWidget {
     final categories = ref.watch(categoriesProvider);
     final spendingMap = ref.watch(categoryMonthlySpendingProvider);
     final favoriteCount = categories.where((c) => c.isFavorite).length;
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
 
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
-        title: const Text('Category Management & Budgets',
-            style: TextStyle(fontWeight: FontWeight.bold, color: AppColors.textDark, fontSize: 18)),
+        title: Text(
+          'Category Management & Budgets',
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            color: colorScheme.onSurface,
+            fontSize: 18,
+          ),
+        ),
         backgroundColor: Colors.transparent,
         elevation: 0,
-        iconTheme: const IconThemeData(color: AppColors.textDark),
+        iconTheme: IconThemeData(color: colorScheme.onSurface),
       ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -32,7 +40,7 @@ class ManageCategoriesScreen extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
             child: Text(
               'Set monthly spending limits for each category. You will receive real-time notifications when a limit is reached or exceeded.',
-              style: TextStyle(color: Colors.grey[600], fontSize: 13),
+              style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 13),
             ),
           ),
           Expanded(
@@ -81,6 +89,9 @@ class _CategoryTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final isDarkMode = theme.brightness == Brightness.dark;
     final Color color = Color(int.parse(category.color.replaceAll('0x', ''), radix: 16));
     final budgetService = BudgetService();
     final bool hasBudget = category.hasBudget;
@@ -111,14 +122,14 @@ class _CategoryTile extends ConsumerWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(16),
         border: isExceeded
-            ? Border.all(color: const Color(0xFFE53935).withValues(alpha: 0.3), width: 1.5)
+            ? Border.all(color: const Color(0xFFE53935).withValues(alpha: 0.4), width: 1.5)
             : null,
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
+            color: Colors.black.withValues(alpha: isDarkMode ? 0.2 : 0.03),
             blurRadius: 10,
             offset: const Offset(0, 3),
           )
@@ -148,23 +159,45 @@ class _CategoryTile extends ConsumerWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        category.name,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 16,
-                          color: AppColors.textDark,
-                        ),
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              category.name,
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16,
+                                color: colorScheme.onSurface,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (isExceeded) ...[
+                            const SizedBox(width: 6),
+                            const Tooltip(
+                              message: 'Budget exceeded',
+                              child: Icon(
+                                Icons.warning_rounded,
+                                size: 18,
+                                color: Color(0xFFE53935),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                       if (hasBudget)
                         Text(
                           'Monthly Limit: ${budgetService.formatCurrency(limit)}',
-                          style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                          style: TextStyle(fontSize: 12, color: colorScheme.onSurfaceVariant),
                         )
                       else
                         Text(
                           'No budget limit set',
-                          style: TextStyle(fontSize: 12, color: Colors.grey[500], fontStyle: FontStyle.italic),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: colorScheme.onSurfaceVariant,
+                            fontStyle: FontStyle.italic,
+                          ),
                         ),
                     ],
                   ),
@@ -172,7 +205,7 @@ class _CategoryTile extends ConsumerWidget {
                 IconButton(
                   icon: Icon(
                     category.isFavorite ? Icons.star : Icons.star_border,
-                    color: category.isFavorite ? Colors.amber : Colors.grey[400],
+                    color: category.isFavorite ? Colors.amber : colorScheme.onSurfaceVariant,
                     size: 22,
                   ),
                   onPressed: () {
@@ -209,7 +242,7 @@ class _CategoryTile extends ConsumerWidget {
             ),
 
             const SizedBox(height: 12),
-            const Divider(height: 1, color: Color(0xFFF0F0F0)),
+            Divider(height: 1, color: theme.dividerColor),
             const SizedBox(height: 10),
 
             // Budget Progress Section
@@ -220,10 +253,10 @@ class _CategoryTile extends ConsumerWidget {
                   RichText(
                     text: TextSpan(
                       text: budgetService.formatCurrency(spent),
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.bold,
-                        color: AppColors.textDark,
+                        color: colorScheme.onSurface,
                       ),
                       children: [
                         TextSpan(
@@ -231,7 +264,7 @@ class _CategoryTile extends ConsumerWidget {
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.normal,
-                            color: Colors.grey[600],
+                            color: colorScheme.onSurfaceVariant,
                           ),
                         ),
                       ],
@@ -253,7 +286,7 @@ class _CategoryTile extends ConsumerWidget {
                 child: LinearProgressIndicator(
                   value: progress,
                   minHeight: 7,
-                  backgroundColor: Colors.grey[200],
+                  backgroundColor: colorScheme.surfaceContainerHighest,
                   valueColor: AlwaysStoppedAnimation<Color>(progressBarColor),
                 ),
               ),
@@ -261,39 +294,19 @@ class _CategoryTile extends ConsumerWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  if (isExceeded)
-                    Row(
-                      children: [
-                        const Icon(Icons.error_outline, size: 14, color: Color(0xFFE53935)),
-                        const SizedBox(width: 4),
-                        Text(
-                          '${budgetService.formatCurrency(spent - limit)} over budget',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFFE53935),
-                          ),
-                        ),
-                      ],
-                    )
-                  else if (percentage >= 100.0)
-                    const Text(
-                      '100% budget reached (₹0 remaining)',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFFE53935),
-                      ),
-                    )
-                  else
+                  if (!isExceeded && percentage < 100.0)
                     Text(
                       '${budgetService.formatCurrency(limit - spent)} remaining',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w500,
-                        color: isWarning ? const Color(0xFFE65100) : Colors.grey[700],
+                        color: isWarning
+                            ? const Color(0xFFFF9800)
+                            : colorScheme.onSurfaceVariant,
                       ),
-                    ),
+                    )
+                  else
+                    const SizedBox.shrink(),
                   InkWell(
                     onTap: () => _showBudgetBottomSheet(context, ref),
                     borderRadius: BorderRadius.circular(6),
@@ -302,9 +315,9 @@ class _CategoryTile extends ConsumerWidget {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.edit_outlined, size: 13, color: AppColors.primary),
+                          const Icon(Icons.edit_outlined, size: 13, color: AppColors.primary),
                           const SizedBox(width: 4),
-                          Text(
+                          const Text(
                             'Edit Limit',
                             style: TextStyle(
                               fontSize: 12,
@@ -324,7 +337,7 @@ class _CategoryTile extends ConsumerWidget {
                 children: [
                   Text(
                     'Spent: ${budgetService.formatCurrency(spent)} this month',
-                    style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                    style: TextStyle(fontSize: 12, color: colorScheme.onSurfaceVariant),
                   ),
                   OutlinedButton.icon(
                     onPressed: () => _showBudgetBottomSheet(context, ref),
@@ -461,6 +474,8 @@ class _BudgetBottomSheetState extends ConsumerState<_BudgetBottomSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
     final Color color = Color(int.parse(widget.category.color.replaceAll('0x', ''), radix: 16));
     final budgetService = BudgetService();
 
@@ -471,9 +486,9 @@ class _BudgetBottomSheetState extends ConsumerState<_BudgetBottomSheet> {
         top: 20,
         bottom: MediaQuery.of(context).viewInsets.bottom + 24,
       ),
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      decoration: BoxDecoration(
+        color: theme.cardColor,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       ),
       child: SingleChildScrollView(
         child: Form(
@@ -489,7 +504,7 @@ class _BudgetBottomSheetState extends ConsumerState<_BudgetBottomSheet> {
                   height: 4,
                   margin: const EdgeInsets.only(bottom: 16),
                   decoration: BoxDecoration(
-                    color: Colors.grey[300],
+                    color: colorScheme.outlineVariant,
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
@@ -516,21 +531,21 @@ class _BudgetBottomSheetState extends ConsumerState<_BudgetBottomSheet> {
                       children: [
                         Text(
                           '${widget.category.name} Budget',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.bold,
-                            color: AppColors.textDark,
+                            color: colorScheme.onSurface,
                           ),
                         ),
                         Text(
                           'Current month spent: ${budgetService.formatCurrency(widget.spent)}',
-                          style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                          style: TextStyle(fontSize: 12, color: colorScheme.onSurfaceVariant),
                         ),
                       ],
                     ),
                   ),
                   IconButton(
-                    icon: const Icon(Icons.close, color: Colors.grey),
+                    icon: Icon(Icons.close, color: colorScheme.onSurfaceVariant),
                     onPressed: () => Navigator.pop(context),
                   ),
                 ],
@@ -538,12 +553,12 @@ class _BudgetBottomSheetState extends ConsumerState<_BudgetBottomSheet> {
 
               const SizedBox(height: 20),
 
-              const Text(
+              Text(
                 'Monthly Spending Limit',
                 style: TextStyle(
                   fontWeight: FontWeight.bold,
                   fontSize: 14,
-                  color: AppColors.textDark,
+                  color: colorScheme.onSurface,
                 ),
               ),
               const SizedBox(height: 8),
@@ -552,24 +567,28 @@ class _BudgetBottomSheetState extends ConsumerState<_BudgetBottomSheet> {
                 controller: _limitController,
                 autofocus: true,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: colorScheme.onSurface,
+                ),
                 decoration: InputDecoration(
                   prefixText: '₹ ',
-                  prefixStyle: const TextStyle(
+                  prefixStyle: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.bold,
-                    color: AppColors.textDark,
+                    color: colorScheme.onSurface,
                   ),
                   hintText: 'e.g. 3000',
                   filled: true,
-                  fillColor: const Color(0xFFF9F9FB),
+                  fillColor: colorScheme.surfaceContainerHighest,
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(14),
-                    borderSide: BorderSide(color: Colors.grey[300]!),
+                    borderSide: BorderSide(color: colorScheme.outlineVariant),
                   ),
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(14),
-                    borderSide: BorderSide(color: Colors.grey[300]!),
+                    borderSide: BorderSide(color: colorScheme.outlineVariant),
                   ),
                   focusedBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(14),
@@ -598,9 +617,14 @@ class _BudgetBottomSheetState extends ConsumerState<_BudgetBottomSheet> {
                   return ActionChip(
                     label: Text(
                       '₹${preset.toStringAsFixed(0)}',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: colorScheme.onSurface,
+                      ),
                     ),
-                    backgroundColor: const Color(0xFFF0F0F5),
+                    backgroundColor: colorScheme.surfaceContainerHighest,
+                    side: BorderSide(color: colorScheme.outlineVariant),
                     onPressed: () {
                       setState(() {
                         _limitController.text = preset.toStringAsFixed(0);

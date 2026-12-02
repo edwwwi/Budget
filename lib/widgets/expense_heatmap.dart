@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import '../../providers/navigation_provider.dart';
 import '../../providers/transaction_provider.dart';
 import '../../core/constants.dart';
+import 'animated_money_text.dart';
 import 'day_detail_modal.dart';
 
 class ExpenseHeatmap extends ConsumerWidget {
@@ -23,6 +25,7 @@ class ExpenseHeatmap extends ConsumerWidget {
 
   Widget _buildHeatmap(BuildContext context, WidgetRef ref, Map<int, double> aggregates) {
     final dateRange = ref.watch(dateRangeProvider);
+    final reloadNonce = ref.watch(dashboardReloadNonceProvider);
     final targetDate = dateRange.start; // using the start of range as reference for month display
     
     // Total spent in this month (or selected range)
@@ -64,17 +67,19 @@ class ExpenseHeatmap extends ConsumerWidget {
                     'Total Spent',
                     style: TextStyle(
                       fontSize: 12,
-                      color: Colors.grey.shade600,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                   const SizedBox(height: 4),
-                  Text(
-                    '${AppStrings.currency}${totalSpent.toStringAsFixed(0)}',
+                  AnimatedMoneyText(
+                    amount: totalSpent,
+                    selectionKey:
+                        'heatmap_${targetDate.year}_${targetDate.month}_$reloadNonce',
                     style: TextStyle(
                       fontSize: 20,
                       fontWeight: FontWeight.bold,
-                      color: Theme.of(context).textTheme.bodyLarge?.color ?? AppColors.textDark,
+                      color: Theme.of(context).colorScheme.onSurface,
                     ),
                   ),
                 ],
@@ -173,7 +178,9 @@ class ExpenseHeatmap extends ConsumerWidget {
                     color: color,
                     borderRadius: BorderRadius.circular(6),
                     border: Border.all(
-                      color: amount == 0 ? Colors.grey.shade300 : Colors.transparent,
+                      color: amount == 0
+                          ? Theme.of(context).colorScheme.outlineVariant
+                          : Colors.transparent,
                       width: 1,
                     ),
                   ),

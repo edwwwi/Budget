@@ -2,9 +2,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/constants.dart';
+import '../../core/services/database_backup_service.dart';
+import '../../core/theme.dart';
+import '../../data/database/database_helper.dart';
 import '../../data/models/category_model.dart';
 import '../../providers/categories_provider.dart';
 import '../../providers/transaction_provider.dart';
@@ -61,7 +65,12 @@ class SettingsScreen extends ConsumerWidget {
       await file.writeAsString(csvBuffer.toString());
 
       if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) {
-        await Share.shareXFiles([XFile(filePath)], text: 'Budify Transactions');
+        await SharePlus.instance.share(
+          ShareParams(
+            files: [XFile(filePath)],
+            text: 'TRACKit Transactions',
+          ),
+        );
       }
     } catch (e) {
       if (!context.mounted) return;
@@ -71,51 +80,165 @@ class SettingsScreen extends ConsumerWidget {
     }
   }
 
+  Future<void> _createDatabaseBackup(BuildContext context) async {
+    try {
+      final dbHelper = DatabaseHelper();
+      final db = await dbHelper.database;
+      final backupPath = await DatabaseBackupService().createVerifiedBackup(
+        db,
+        db.path,
+        force: true,
+      );
+      if (!context.mounted) return;
+      if (backupPath != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Verified backup saved: ${p.basename(backupPath)}'),
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not create database backup')),
+        );
+      }
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Backup failed: $e')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final isDarkMode = ref.watch(themeProvider) == ThemeMode.dark;
+
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
-        title: const Text(
+        title: Text(
           'Settings',
-          style: TextStyle(fontWeight: FontWeight.bold, color: AppColors.textDark),
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            color: colorScheme.onSurface,
+          ),
         ),
         backgroundColor: Colors.transparent,
         elevation: 0,
-        iconTheme: const IconThemeData(color: AppColors.textDark),
+        iconTheme: IconThemeData(color: colorScheme.onSurface),
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16.0),
+      body: Column(
         children: [
-          _buildSettingsTile(
-            context,
-            icon: Icons.category,
-            title: 'Manage Categories & Budgets',
-            subtitle: 'Set monthly limits, icons, or add new categories',
-            onTap: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => const ManageCategoriesScreen(),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.all(16.0),
+              children: [
+                // Persistent Dark Mode Toggle
+                Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  decoration: BoxDecoration(
+                    color: theme.cardColor,
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black
+                            .withValues(alpha: isDarkMode ? 0.2 : 0.03),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
+                      )
+                    ],
+                  ),
+                  child: SwitchListTile(
+                    secondary: Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AppColors.primary.withValues(alpha: 0.12),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        isDarkMode ? Icons.dark_mode : Icons.light_mode,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                    title: Text(
+                      'Dark Mode',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: colorScheme.onSurface,
+                      ),
+                    ),
+                    subtitle: Text(
+                      isDarkMode ? 'Dark theme enabled' : 'Light theme enabled',
+                      style: TextStyle(
+                        color: colorScheme.onSurfaceVariant,
+                        fontSize: 13,
+                      ),
+                    ),
+                    value: isDarkMode,
+                    activeThumbColor: AppColors.primary,
+                    onChanged: (value) {
+                      ref.read(themeProvider.notifier).setThemeMode(
+                            value ? ThemeMode.dark : ThemeMode.light,
+                          );
+                    },
+                  ),
                 ),
-              );
-            },
+                _buildSettingsTile(
+                  context,
+                  icon: Icons.category,
+                  title: 'Manage Categories & Budgets',
+                  subtitle: 'Set monthly limits, icons, or add new categories',
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const ManageCategoriesScreen(),
+                      ),
+                    );
+                  },
+                ),
+                _buildSettingsTile(
+                  context,
+                  icon: Icons.upload_file,
+                  title: 'Import Transactions',
+                  subtitle:
+                      'Restore previous transactions from CSV or JSON file / text',
+                  onTap: () {
+                    showImportTransactionsModal(context, ref);
+                  },
+                ),
+                _buildSettingsTile(
+                  context,
+                  icon: Icons.download,
+                  title: 'Export Transactions',
+                  subtitle: 'Backup your transactions as CSV file',
+                  onTap: () => _exportTransactions(context, ref),
+                ),
+                _buildSettingsTile(
+                  context,
+                  icon: Icons.shield_outlined,
+                  title: 'Database Snapshot Backup',
+                  subtitle: 'Create a verified local SQLite backup safely',
+                  onTap: () => _createDatabaseBackup(context),
+                ),
+              ],
+            ),
           ),
-          _buildSettingsTile(
-            context,
-            icon: Icons.upload_file,
-            title: 'Import Transactions',
-            subtitle: 'Restore previous transactions from CSV or JSON file / text',
-            onTap: () {
-              showImportTransactionsModal(context, ref);
-            },
-          ),
-          _buildSettingsTile(
-            context,
-            icon: Icons.download,
-            title: 'Export Transactions',
-            subtitle: 'Backup your transactions as CSV file',
-            onTap: () => _exportTransactions(context, ref),
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 14.0, top: 6.0),
+              child: Text(
+                'made by, edwin',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
+                  letterSpacing: 0.3,
+                ),
+              ),
+            ),
           ),
         ],
       ),
@@ -129,14 +252,18 @@ class SettingsScreen extends ConsumerWidget {
     required String subtitle,
     required VoidCallback onTap,
   }) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final isDarkMode = theme.brightness == Brightness.dark;
+
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.02),
+            color: Colors.black.withValues(alpha: isDarkMode ? 0.2 : 0.03),
             blurRadius: 8,
             offset: const Offset(0, 2),
           )
@@ -146,23 +273,27 @@ class SettingsScreen extends ConsumerWidget {
         leading: Container(
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
-            color: AppColors.primary.withValues(alpha: 0.1),
+            color: AppColors.primary.withValues(alpha: 0.12),
             shape: BoxShape.circle,
           ),
           child: Icon(icon, color: AppColors.primary),
         ),
         title: Text(
           title,
-          style: const TextStyle(
+          style: TextStyle(
             fontWeight: FontWeight.bold,
-            color: AppColors.textDark,
+            color: colorScheme.onSurface,
           ),
         ),
         subtitle: Text(
           subtitle,
-          style: const TextStyle(color: AppColors.textLight, fontSize: 13),
+          style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 13),
         ),
-        trailing: const Icon(Icons.arrow_forward_ios, size: 16, color: Colors.grey),
+        trailing: Icon(
+          Icons.arrow_forward_ios,
+          size: 16,
+          color: colorScheme.onSurfaceVariant,
+        ),
         onTap: onTap,
       ),
     );

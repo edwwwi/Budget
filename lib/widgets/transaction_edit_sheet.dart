@@ -5,6 +5,7 @@ import '../data/models/transaction_model.dart';
 import '../providers/transaction_provider.dart';
 import '../providers/categories_provider.dart';
 import '../core/constants.dart';
+import '../core/services/notification_service.dart';
 
 class TransactionEditSheet extends ConsumerStatefulWidget {
   final TransactionModel transaction;
@@ -56,6 +57,8 @@ class _TransactionEditSheetState extends ConsumerState<TransactionEditSheet> {
   @override
   Widget build(BuildContext context) {
     final categories = ref.watch(categoriesProvider);
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
 
     return Container(
       padding: EdgeInsets.only(
@@ -64,9 +67,9 @@ class _TransactionEditSheetState extends ConsumerState<TransactionEditSheet> {
         top: 24,
         bottom: MediaQuery.of(context).viewInsets.bottom + 24,
       ),
-      decoration: const BoxDecoration(
-        color: AppColors.cardBackground,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      decoration: BoxDecoration(
+        color: theme.cardColor,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       ),
       child: SingleChildScrollView(
         child: Column(
@@ -76,13 +79,16 @@ class _TransactionEditSheetState extends ConsumerState<TransactionEditSheet> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text('Edit Transaction',
-                    style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.textDark)),
+                Text(
+                  'Edit Transaction',
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                    color: colorScheme.onSurface,
+                  ),
+                ),
                 IconButton(
-                  icon: const Icon(Icons.close),
+                  icon: Icon(Icons.close, color: colorScheme.onSurfaceVariant),
                   onPressed: () => Navigator.pop(context),
                 ),
               ],
@@ -92,6 +98,7 @@ class _TransactionEditSheetState extends ConsumerState<TransactionEditSheet> {
             // Amount Field
             TextFormField(
               controller: _amountController,
+              style: TextStyle(color: colorScheme.onSurface),
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(
                 labelText: 'Amount',
@@ -104,6 +111,7 @@ class _TransactionEditSheetState extends ConsumerState<TransactionEditSheet> {
             // Merchant Field
             TextFormField(
               controller: _merchantController,
+              style: TextStyle(color: colorScheme.onSurface),
               decoration: InputDecoration(
                 labelText: 'Merchant',
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
@@ -122,22 +130,38 @@ class _TransactionEditSheetState extends ConsumerState<TransactionEditSheet> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(DateFormat('dd MMM yyyy').format(_selectedDate)),
-                    const Icon(Icons.calendar_today, size: 20, color: Colors.grey),
+                    Text(
+                      DateFormat('dd MMM yyyy').format(_selectedDate),
+                      style: TextStyle(color: colorScheme.onSurface),
+                    ),
+                    Icon(
+                      Icons.calendar_today,
+                      size: 20,
+                      color: colorScheme.onSurfaceVariant,
+                    ),
                   ],
                 ),
               ),
             ),
             const SizedBox(height: 20),
             
-            const Text('Category',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            Text(
+              'Category',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 16,
+                color: colorScheme.onSurface,
+              ),
+            ),
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
               runSpacing: 8,
               children: categories.map((category) {
                 final isSelected = _selectedCategoryId == category.id;
+                final catColor = Color(
+                  int.parse(category.color.replaceAll('0x', ''), radix: 16),
+                );
                 return FilterChip(
                   label: Text('${category.icon} ${category.name}'),
                   selected: isSelected,
@@ -146,11 +170,16 @@ class _TransactionEditSheetState extends ConsumerState<TransactionEditSheet> {
                       _selectedCategoryId = category.id!;
                     });
                   },
-                  backgroundColor: Colors.grey[100],
-                  selectedColor: Color(int.parse(category.color.replaceAll('0x', ''), radix: 16)).withValues(alpha: 0.15),
-                  checkmarkColor: Color(int.parse(category.color.replaceAll('0x', ''), radix: 16)),
+                  backgroundColor: colorScheme.surfaceContainerHighest,
+                  selectedColor: catColor.withValues(alpha: 0.2),
+                  checkmarkColor: catColor,
+                  side: BorderSide(
+                    color: isSelected
+                        ? catColor.withValues(alpha: 0.6)
+                        : Colors.transparent,
+                  ),
                   labelStyle: TextStyle(
-                    color: isSelected ? Color(int.parse(category.color.replaceAll('0x', ''), radix: 16)) : AppColors.textDark,
+                    color: isSelected ? catColor : colorScheme.onSurface,
                     fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
                   ),
                 );
@@ -181,6 +210,11 @@ class _TransactionEditSheetState extends ConsumerState<TransactionEditSheet> {
                   ref
                       .read(transactionListProvider.notifier)
                       .updateTransaction(updatedTransaction);
+
+                  if (widget.transaction.id != null) {
+                    NotificationService()
+                        .cancelNotification(widget.transaction.id!);
+                  }
 
                   Navigator.pop(context);
                 },

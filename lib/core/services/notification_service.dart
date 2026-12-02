@@ -1,6 +1,7 @@
-import 'package:flutter/material.dart';
-import 'dart:ui';
+import 'dart:async';
 import 'dart:isolate';
+import 'dart:ui';
+import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import '../../data/database/database_helper.dart';
 import 'budget_service.dart';
@@ -9,30 +10,34 @@ import 'budget_service.dart';
 void notificationTapBackground(NotificationResponse notificationResponse) {
   WidgetsFlutterBinding.ensureInitialized();
   DartPluginRegistrant.ensureInitialized();
-  
-  if (notificationResponse.payload == 'daily_summary') {
-    final SendPort? sendPort = IsolateNameServer.lookupPortByName('budgify_refresh');
-    if (sendPort != null) {
-      sendPort.send('show_today_summary');
+
+  final actionId = notificationResponse.actionId;
+  final payload = notificationResponse.payload;
+
+  if (actionId == 'MORE_CATEGORIES') {
+    final int? txId = NotificationService.extractTransactionId(
+      payload: payload,
+      notifId: notificationResponse.id,
+    );
+    if (txId != null) {
+      NotificationService.dispatchNavigationCommand('open_tx_selector:$txId');
     }
     return;
   }
 
-  if (notificationResponse.payload != null &&
-      notificationResponse.payload!.startsWith('budget_limit:')) {
-    final SendPort? sendPort = IsolateNameServer.lookupPortByName('budgify_refresh');
-    if (sendPort != null) {
-      sendPort.send(notificationResponse.payload);
-    }
-    return;
-  }
-
-  if (notificationResponse.actionId != null) {
+  if (actionId != null && actionId.isNotEmpty) {
     NotificationService.handleAction(
-        notificationResponse.id,
-        notificationResponse.actionId!,
-        notificationResponse.payload,
-        notificationResponse.input);
+      notificationResponse.id,
+      actionId,
+      payload,
+      notificationResponse.input,
+    );
+    return;
+  }
+
+  final cmd = NotificationService.commandFromResponse(notificationResponse);
+  if (cmd != null) {
+    NotificationService.dispatchNavigationCommand(cmd);
   }
 }
 
@@ -44,10 +49,63 @@ class NotificationService {
   final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
       FlutterLocalNotificationsPlugin();
 
-  Future<void> init() async {
+  static String? _pendingNavigationCommand;
+  static final StreamController<String> _navigationController =
+      StreamController<String>.broadcast();
+
+  static Stream<String> get navigationStream => _navigationController.stream;
+
+  static String? consumePendingNavigationCommand() {
+    final cmd = _pendingNavigationCommand;
+    _pendingNavigationCommand = null;
+    return cmd;
+  }
+
+  static void dispatchNavigationCommand(String command) {
+    _pendingNavigationCommand = command;
+    if (_navigationController.hasListener) {
+      _navigationController.add(command);
+    }
+    final SendPort? sendPort =
+        IsolateNameServer.lookupPortByName('budgify_refresh');
+    if (sendPort != null) {
+      sendPort.send(command);
+    }
+  }
+
+  static int? extractTransactionId({String? payload, int? notifId}) {
+    if (payload != null && payload.isNotEmpty) {
+      if (payload.startsWith('tx:')) {
+        final parsed = int.tryParse(payload.substring(3));
+        if (parsed != null) return parsed;
+      }
+      final parsedPlain = int.tryParse(payload);
+      if (parsedPlain != null) return parsedPlain;
+    }
+    return notifId;
+  }
+
+  static String? commandFromResponse(NotificationResponse response) {
+    final payload = response.payload;
+    if (payload == 'daily_summary') {
+      return 'show_today_summary';
+    }
+    if (payload != null && payload.startsWith('budget_limit:')) {
+      return payload;
+    }
+    final txId = extractTransactionId(payload: payload, notifId: response.id);
+    if (txId != null) {
+      if (response.actionId == 'MORE_CATEGORIES') {
+        return 'open_tx_selector:$txId';
+      }
+      return 'open_tx:$txId';
+    }
+    return null;
+  }
+
+  Future<void> init({bool checkLaunchDetails = true}) async {
     const AndroidInitializationSettings initializationSettingsAndroid =
         AndroidInitializationSettings('@mipmap/ic_launcher');
-//File for Nofication Sevice
     const InitializationSettings initializationSettings =
         InitializationSettings(
       android: initializationSettingsAndroid,
@@ -72,6 +130,33 @@ class NotificationService {
         ),
       );
     }
+
+    if (checkLaunchDetails) {
+      final launchDetails =
+          await flutterLocalNotificationsPlugin.getNotificationAppLaunchDetails();
+      if (launchDetails != null &&
+          launchDetails.didNotificationLaunchApp &&
+          launchDetails.notificationResponse != null) {
+        final response = launchDetails.notificationResponse!;
+        final actionId = response.actionId;
+        if (actionId == null ||
+            actionId.isEmpty ||
+            actionId == 'MORE_CATEGORIES') {
+          final cmd = commandFromResponse(response);
+          if (cmd != null) {
+            _pendingNavigationCommand = cmd;
+          }
+        }
+      }
+    }
+  }
+
+  Future<void> cancelNotification(int id) async {
+    try {
+      await flutterLocalNotificationsPlugin.cancel(id);
+    } catch (e) {
+      debugPrint('Error cancelling notification $id: $e');
+    }
   }
 
   static Future<void> showNotification({
@@ -81,33 +166,40 @@ class NotificationService {
   }) async {
     final FlutterLocalNotificationsPlugin flnp =
         FlutterLocalNotificationsPlugin();
-    
+
     final amountString = '₹${amount.toStringAsFixed(0)}';
 
     final dbHelper = DatabaseHelper();
     final db = await dbHelper.database;
-    final List<Map<String, dynamic>> favMaps = await db.query(
+
+    // Fetch up to 3 quick-category actions dynamically from SQLite
+    // (favorites first, then other user/database categories — never hardcoded).
+    final List<Map<String, dynamic>> catMaps = await db.query(
       'categories',
-      where: 'is_favorite = ?',
-      whereArgs: [1],
+      orderBy: 'is_favorite DESC, id ASC',
       limit: 3,
     );
 
-    List<AndroidNotificationAction> actions = [];
-    for (var cat in favMaps) {
-      actions.add(AndroidNotificationAction(
-        cat['id'].toString(), 
-        '${cat['icon']} ${cat['name']}', 
-        cancelNotification: false,
-      ));
+    final List<AndroidNotificationAction> actions = [];
+    for (var cat in catMaps) {
+      actions.add(
+        AndroidNotificationAction(
+          cat['id'].toString(),
+          '${cat['icon']} ${cat['name']}',
+          cancelNotification: false,
+        ),
+      );
     }
-    
-    if (actions.isEmpty) {
-      // Fallback if no favorites selected
-      actions.add(const AndroidNotificationAction('1', '🍔 Food', cancelNotification: false));
-      actions.add(const AndroidNotificationAction('2', '⛽ Petrol', cancelNotification: false));
-      actions.add(const AndroidNotificationAction('3', '✈️ Travel', cancelNotification: false));
-    }
+
+    // Also include a route to open the full in-app category selector when supported.
+    actions.add(
+      const AndroidNotificationAction(
+        'MORE_CATEGORIES',
+        'More Categories',
+        showsUserInterface: true,
+        cancelNotification: true,
+      ),
+    );
 
     final AndroidNotificationDetails androidPlatformChannelSpecifics =
         AndroidNotificationDetails(
@@ -120,7 +212,7 @@ class NotificationService {
       icon: '@mipmap/ic_launcher',
       color: const Color(0xFF6C63FF), // Primary Brand Color
       styleInformation: BigTextStyleInformation(
-        '<br><b>Select Category</b>',
+        '<br><b>Select Category</b><br><small>Tap notification for all categories & details</small>',
         htmlFormatBigText: true,
         contentTitle: '<b>$amountString</b><br><small>$merchant</small>',
         htmlFormatContentTitle: true,
@@ -137,10 +229,10 @@ class NotificationService {
       'Expense Detected',
       '$merchant: $amountString',
       platformChannelSpecifics,
-      payload: id.toString(),
+      payload: 'tx:$id',
     );
   }
-  
+
   static Future<void> showSuccessNotification({
     required int id,
     required String amountString,
@@ -177,7 +269,7 @@ class NotificationService {
       'Saved Successfully',
       platformChannelSpecifics,
     );
-    
+
     // Auto dismiss after 1 second
     Future.delayed(const Duration(seconds: 1), () {
       flnp.cancel(id);
@@ -186,39 +278,44 @@ class NotificationService {
 
   static void onDidReceiveNotificationResponse(
       NotificationResponse notificationResponse) async {
-    if (notificationResponse.payload == 'daily_summary') {
-      final SendPort? sendPort = IsolateNameServer.lookupPortByName('budgify_refresh');
-      if (sendPort != null) {
-        sendPort.send('show_today_summary');
+    final actionId = notificationResponse.actionId;
+
+    if (actionId == 'MORE_CATEGORIES') {
+      final txId = extractTransactionId(
+        payload: notificationResponse.payload,
+        notifId: notificationResponse.id,
+      );
+      if (txId != null) {
+        dispatchNavigationCommand('open_tx_selector:$txId');
       }
       return;
     }
 
-    if (notificationResponse.payload != null &&
-        notificationResponse.payload!.startsWith('budget_limit:')) {
-      final SendPort? sendPort = IsolateNameServer.lookupPortByName('budgify_refresh');
-      if (sendPort != null) {
-        sendPort.send(notificationResponse.payload);
-      }
+    if (actionId != null && actionId.isNotEmpty) {
+      handleAction(
+        notificationResponse.id,
+        actionId,
+        notificationResponse.payload,
+        notificationResponse.input,
+      );
       return;
     }
-    
-    if (notificationResponse.actionId != null) {
-      handleAction(
-          notificationResponse.id,
-          notificationResponse.actionId!,
-          notificationResponse.payload,
-          notificationResponse.input);
+
+    // Body tap (no action button clicked): navigate inside app
+    final cmd = commandFromResponse(notificationResponse);
+    if (cmd != null) {
+      dispatchNavigationCommand(cmd);
     }
   }
 
   static void handleAction(
       int? notifId, String actionId, String? payload, String? input) async {
-    
-    final int? transactionId = notifId ?? (payload != null ? int.tryParse(payload) : null);
-    
+    final int? transactionId =
+        extractTransactionId(payload: payload, notifId: notifId);
+
     if (transactionId == null) {
-      debugPrint("ERROR: transactionId is null in handleAction. Payload: $payload");
+      debugPrint(
+          "ERROR: transactionId is null in handleAction. Payload: $payload");
       return;
     }
 
@@ -229,7 +326,6 @@ class NotificationService {
     try {
       final db = await dbHelper.database;
       bool success = false;
-      String category = 'Uncategorized';
       String categoryIcon = '';
 
       if (actionId == 'ADD_NOTE') {
@@ -253,7 +349,7 @@ class NotificationService {
           if (catMap.isNotEmpty) {
             categoryIcon = '${catMap.first['icon']} ${catMap.first['name']}';
           }
-          
+
           int updated = await db.update(
             'transactions',
             {'category_id': catId, 'is_categorized': 1},
@@ -265,14 +361,16 @@ class NotificationService {
             // Check category budget limit after transaction categorization
             await BudgetService().checkBudgetLimit(catId, db: db);
           } else {
-            debugPrint("WARNING: DB update returned 0 rows affected for ID $transactionId");
+            debugPrint(
+                "WARNING: DB update returned 0 rows affected for ID $transactionId");
           }
         }
       }
 
       if (success) {
         // Notify main isolate to refresh Riverpod IMMEDIATELY so the UI reflects the change
-        final SendPort? sendPort = IsolateNameServer.lookupPortByName('budgify_refresh');
+        final SendPort? sendPort =
+            IsolateNameServer.lookupPortByName('budgify_refresh');
         if (sendPort != null) {
           sendPort.send('refresh');
         } else {
@@ -285,26 +383,22 @@ class NotificationService {
           where: 'id = ?',
           whereArgs: [transactionId],
         );
-        
+
         if (maps.isNotEmpty && actionId != 'ADD_NOTE') {
-           // Use (num).toDouble() to prevent type error when SQLite returns int for whole numbers
-           final double amount = (maps.first['amount'] as num).toDouble();
-           final String merchant = maps.first['merchant'] as String;
-           
-           await showSuccessNotification(
-             id: transactionId, 
-             amountString: '₹${amount.toStringAsFixed(0)}', 
-             merchant: merchant, 
-             category: categoryIcon
-           );
-           
-           debugPrint("Transaction Updated: $category");
+          final double amount = (maps.first['amount'] as num).toDouble();
+          final String merchant = maps.first['merchant'] as String;
+
+          await showSuccessNotification(
+            id: transactionId,
+            amountString: '₹${amount.toStringAsFixed(0)}',
+            merchant: merchant,
+            category: categoryIcon,
+          );
         } else {
-           await flnp.cancel(transactionId);
+          await flnp.cancel(transactionId);
         }
       } else {
-         // Force cancel to prevent it from being stuck
-         await flnp.cancel(transactionId);
+        await flnp.cancel(transactionId);
       }
     } catch (e) {
       debugPrint('Error updating transaction from notification: $e');
@@ -312,4 +406,3 @@ class NotificationService {
     }
   }
 }
-

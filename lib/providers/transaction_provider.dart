@@ -59,7 +59,9 @@ class TransactionNotifier extends AsyncNotifier<List<TransactionModel>> {
   }
 
   Future<void> refresh() async {
-    state = const AsyncValue.loading();
+    if (!state.hasValue) {
+      state = const AsyncValue.loading();
+    }
     state = await AsyncValue.guard(() => _fetchTransactions());
   }
 
@@ -100,13 +102,19 @@ class TransactionNotifier extends AsyncNotifier<List<TransactionModel>> {
       if (index != -1) {
         deletedCategoryId = oldList[index].categoryId;
       }
+      // Update state synchronously before awaiting DB delete so Dismissible
+      // widgets are removed from the widget tree on the very same frame.
+      state = AsyncData(oldList.where((t) => t.id != id).toList());
     }
 
-    await _repository.deleteTransaction(id);
-    ref.invalidateSelf();
-
-    if (deletedCategoryId != null) {
-      await BudgetService().checkBudgetLimit(deletedCategoryId);
+    try {
+      await _repository.deleteTransaction(id);
+      if (deletedCategoryId != null) {
+        await BudgetService().checkBudgetLimit(deletedCategoryId);
+      }
+    } catch (e) {
+      // Restore accurate DB state if deletion failed
+      await refresh();
     }
   }
 

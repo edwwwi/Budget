@@ -101,14 +101,23 @@ class _EditCategoryScreenState extends ConsumerState<EditCategoryScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final inputFill = theme.cardColor;
+
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
-        title: Text(widget.category == null ? 'Add Category' : 'Edit Category',
-            style: const TextStyle(fontWeight: FontWeight.bold, color: AppColors.textDark)),
+        title: Text(
+          widget.category == null ? 'Add Category' : 'Edit Category',
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            color: colorScheme.onSurface,
+          ),
+        ),
         backgroundColor: Colors.transparent,
         elevation: 0,
-        iconTheme: const IconThemeData(color: AppColors.textDark),
+        iconTheme: IconThemeData(color: colorScheme.onSurface),
         actions: [
           IconButton(
             icon: const Icon(Icons.check, color: AppColors.primary),
@@ -121,55 +130,98 @@ class _EditCategoryScreenState extends ConsumerState<EditCategoryScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Category Name', style: TextStyle(fontWeight: FontWeight.bold)),
+            Text(
+              'Category Name',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: colorScheme.onSurface,
+              ),
+            ),
             const SizedBox(height: 8),
             TextField(
               controller: _nameController,
+              style: TextStyle(color: colorScheme.onSurface),
               decoration: InputDecoration(
                 filled: true,
-                fillColor: Colors.white,
+                fillColor: inputFill,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                   borderSide: BorderSide.none,
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: colorScheme.outlineVariant),
                 ),
                 hintText: 'e.g., Medical',
               ),
             ),
             const SizedBox(height: 24),
-            const Text('Category Icon (Emoji)', style: TextStyle(fontWeight: FontWeight.bold)),
+            Text(
+              'Category Icon (Emoji)',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: colorScheme.onSurface,
+              ),
+            ),
             const SizedBox(height: 8),
             TextField(
               controller: _iconController,
+              style: TextStyle(color: colorScheme.onSurface),
               decoration: InputDecoration(
                 filled: true,
-                fillColor: Colors.white,
+                fillColor: inputFill,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                   borderSide: BorderSide.none,
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: colorScheme.outlineVariant),
                 ),
                 hintText: 'e.g., 💊',
               ),
               maxLength: 2,
             ),
             const SizedBox(height: 24),
-            const Text('Monthly Spending Limit (Optional)', style: TextStyle(fontWeight: FontWeight.bold)),
+            Text(
+              'Monthly Spending Limit (Optional)',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: colorScheme.onSurface,
+              ),
+            ),
             const SizedBox(height: 8),
             TextField(
               controller: _limitController,
+              style: TextStyle(color: colorScheme.onSurface),
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(
                 filled: true,
-                fillColor: Colors.white,
+                fillColor: inputFill,
                 prefixText: '₹ ',
+                prefixStyle: TextStyle(
+                  color: colorScheme.onSurface,
+                  fontWeight: FontWeight.bold,
+                ),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                   borderSide: BorderSide.none,
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: colorScheme.outlineVariant),
                 ),
                 hintText: 'e.g. 3000 (Leave empty for no limit)',
               ),
             ),
             const SizedBox(height: 24),
-            const Text('Category Color', style: TextStyle(fontWeight: FontWeight.bold)),
+            Text(
+              'Category Color',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: colorScheme.onSurface,
+              ),
+            ),
             const SizedBox(height: 8),
             Wrap(
               spacing: 12,
@@ -188,7 +240,9 @@ class _EditCategoryScreenState extends ConsumerState<EditCategoryScreen> {
                     decoration: BoxDecoration(
                       color: Color(int.parse(colorHex.replaceAll('0x', ''), radix: 16)),
                       shape: BoxShape.circle,
-                      border: isSelected ? Border.all(color: Colors.black, width: 3) : null,
+                      border: isSelected
+                          ? Border.all(color: colorScheme.onSurface, width: 3)
+                          : null,
                     ),
                     child: isSelected
                         ? const Icon(Icons.check, color: Colors.white)
