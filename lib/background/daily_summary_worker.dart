@@ -15,7 +15,7 @@ void callbackDispatcher() {
     return Future.value(true);
   });
 }
-
+//execute daily summary ()
 Future<void> executeDailySummary() async {
   try {
     final dbHelper = DatabaseHelper();
