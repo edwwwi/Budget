@@ -11,6 +11,7 @@ class DayDetailModal extends ConsumerWidget {
   final DateTime date;
   final double totalSpent;
 
+  ///
   const DayDetailModal({
     super.key,
     required this.date,
@@ -53,7 +54,8 @@ class DayDetailModal extends ConsumerWidget {
                     ),
                   ),
                   const SizedBox(height: 4),
-                  Text('Total Spent', style: TextStyle(color: colorScheme.onSurfaceVariant)),
+                  Text('Total Spent',
+                      style: TextStyle(color: colorScheme.onSurfaceVariant)),
                 ],
               ),
               Text(
@@ -67,16 +69,16 @@ class DayDetailModal extends ConsumerWidget {
             ],
           ),
           const Divider(height: 32),
-          
+
           transactionsAsync.when(
             data: (list) {
               // Filter to today's expenses
               final todaysExpenses = list.where((t) {
                 return t.type == 'DEBIT' &&
-                       t.isCategorized &&
-                       t.timestamp.year == date.year &&
-                       t.timestamp.month == date.month &&
-                       t.timestamp.day == date.day;
+                    t.isCategorized &&
+                    t.timestamp.year == date.year &&
+                    t.timestamp.month == date.month &&
+                    t.timestamp.day == date.day;
               }).toList();
 
               if (todaysExpenses.isEmpty) {
@@ -96,13 +98,19 @@ class DayDetailModal extends ConsumerWidget {
               for (var t in todaysExpenses) {
                 final category = categories.firstWhere(
                   (c) => c.id == t.categoryId,
-                  orElse: () => CategoryModel(id: 6, name: 'Other', icon: '📦', color: '0xFF9E9E9E', isDefault: true),
+                  orElse: () => CategoryModel(
+                      id: 6,
+                      name: 'Other',
+                      icon: '📦',
+                      color: '0xFF9E9E9E',
+                      isDefault: true),
                 );
                 breakdown[category] = (breakdown[category] ?? 0.0) + t.amount;
               }
 
               return ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.6),
+                constraints: BoxConstraints(
+                    maxHeight: MediaQuery.of(context).size.height * 0.6),
                 child: ListView(
                   shrinkWrap: true,
                   physics: const BouncingScrollPhysics(),
@@ -116,8 +124,8 @@ class DayDetailModal extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    ...breakdown.entries.map((e) => _buildCategoryRow(e.key, e.value, colorScheme)),
-                    
+                    ...breakdown.entries.map(
+                        (e) => _buildCategoryRow(e.key, e.value, colorScheme)),
                     const SizedBox(height: 24),
                     Text(
                       'Transactions',
@@ -131,7 +139,12 @@ class DayDetailModal extends ConsumerWidget {
                     ...todaysExpenses.map((t) {
                       final category = categories.firstWhere(
                         (c) => c.id == t.categoryId,
-                        orElse: () => CategoryModel(id: 6, name: 'Other', icon: '📦', color: '0xFF9E9E9E', isDefault: true),
+                        orElse: () => CategoryModel(
+                            id: 6,
+                            name: 'Other',
+                            icon: '📦',
+                            color: '0xFF9E9E9E',
+                            isDefault: true),
                       );
                       return _buildTransactionRow(t, category, colorScheme);
                     }),
@@ -148,7 +161,8 @@ class DayDetailModal extends ConsumerWidget {
     );
   }
 
-  Widget _buildCategoryRow(CategoryModel category, double amount, ColorScheme colorScheme) {
+  Widget _buildCategoryRow(
+      CategoryModel category, double amount, ColorScheme colorScheme) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8.0),
       child: Row(
@@ -166,14 +180,16 @@ class DayDetailModal extends ConsumerWidget {
           ),
           Text(
             '₹${amount.toStringAsFixed(0)}',
-            style: TextStyle(fontWeight: FontWeight.bold, color: colorScheme.onSurface),
+            style: TextStyle(
+                fontWeight: FontWeight.bold, color: colorScheme.onSurface),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildTransactionRow(TransactionModel t, CategoryModel category, ColorScheme colorScheme) {
+  Widget _buildTransactionRow(
+      TransactionModel t, CategoryModel category, ColorScheme colorScheme) {
     return ListTile(
       contentPadding: EdgeInsets.zero,
       leading: CircleAvatar(
@@ -182,7 +198,8 @@ class DayDetailModal extends ConsumerWidget {
       ),
       title: Text(
         t.merchant,
-        style: TextStyle(fontWeight: FontWeight.bold, color: colorScheme.onSurface),
+        style: TextStyle(
+            fontWeight: FontWeight.bold, color: colorScheme.onSurface),
       ),
       subtitle: Text(
         DateFormat('hh:mm a').format(t.timestamp),
@@ -190,7 +207,8 @@ class DayDetailModal extends ConsumerWidget {
       ),
       trailing: Text(
         '₹${t.amount.toStringAsFixed(0)}',
-        style: TextStyle(fontWeight: FontWeight.bold, color: colorScheme.onSurface),
+        style: TextStyle(
+            fontWeight: FontWeight.bold, color: colorScheme.onSurface),
       ),
     );
   }
