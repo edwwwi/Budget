@@ -9,6 +9,7 @@ import 'package:android_alarm_manager_plus/android_alarm_manager_plus.dart';
 import 'background/daily_summary_worker.dart';
 import 'background/sms_listener_service.dart';
 import 'core/constants.dart';
+import 'core/services/monthly_csv_backup_service.dart';
 import 'core/services/notification_service.dart';
 import 'core/theme.dart';
 import 'features/home/main_page.dart';
@@ -81,7 +82,8 @@ class BudifyApp extends ConsumerStatefulWidget {
   ConsumerState<BudifyApp> createState() => _BudifyAppState();
 }
 
-class _BudifyAppState extends ConsumerState<BudifyApp> {
+class _BudifyAppState extends ConsumerState<BudifyApp>
+    with WidgetsBindingObserver {
   final ReceivePort _port = ReceivePort();
   StreamSubscription<String>? _navSub;
   int _highlightNonce = 0;
@@ -89,6 +91,7 @@ class _BudifyAppState extends ConsumerState<BudifyApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _requestPermissions();
 
     // Register port for background isolate communication
@@ -103,13 +106,21 @@ class _BudifyAppState extends ConsumerState<BudifyApp> {
     // Listen to live notification navigation commands in the main isolate
     _navSub = NotificationService.navigationStream.listen(_handleCommand);
 
-    // Handle cold-start notification launch after the first frame is mounted
+    // Handle cold-start notification launch & automatic monthly CSV backup after mount
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final pending = NotificationService.consumePendingNavigationCommand();
       if (pending != null) {
         _handleCommand(pending);
       }
+      MonthlyCsvBackupService().runMonthlyBackupIfNeeded(allowPublicExport: true);
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      MonthlyCsvBackupService().runMonthlyBackupIfNeeded(allowPublicExport: true);
+    }
   }
 
   void _handleCommand(String command) {
@@ -166,6 +177,7 @@ class _BudifyAppState extends ConsumerState<BudifyApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _navSub?.cancel();
     IsolateNameServer.removePortNameMapping('budgify_refresh');
     _port.close();
@@ -178,7 +190,9 @@ class _BudifyAppState extends ConsumerState<BudifyApp> {
       Permission.notification,
     ].request();
 
-    if (statuses[Permission.sms] != PermissionStatus.granted) {
+    if (statuses[Permission.sms] == PermissionStatus.granted) {
+      SmsListenerService().init();
+    } else {
       debugPrint("SMS Permission Denied");
     }
   }

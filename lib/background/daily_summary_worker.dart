@@ -1,6 +1,7 @@
 import 'package:workmanager/workmanager.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import '../core/services/monthly_csv_backup_service.dart';
 import '../data/database/database_helper.dart';
 
 @pragma('vm:entry-point')
@@ -18,6 +19,9 @@ void callbackDispatcher() {
 //execute daily summary ()
 Future<void> executeDailySummary() async {
   try {
+    // Ensure monthly CSV archive triggers automatically at month boundaries
+    await MonthlyCsvBackupService().runMonthlyBackupIfNeeded(allowPublicExport: false);
+
     final dbHelper = DatabaseHelper();
     final now = DateTime.now();
     

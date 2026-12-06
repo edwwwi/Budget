@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:intl/intl.dart';
+import 'package:permission_handler/permission_handler.dart';
 import '../../providers/navigation_provider.dart';
 import '../../providers/transaction_provider.dart';
 import '../../providers/categories_provider.dart';
@@ -9,6 +10,7 @@ import '../../data/models/category_model.dart';
 import '../../core/constants.dart';
 import '../../core/theme.dart';
 import '../history/history_page.dart';
+import '../settings/app_restrictions_screen.dart';
 import '../../widgets/animated_money_text.dart';
 import '../../widgets/expense_heatmap.dart';
 import '../../widgets/monthly_expense_trend_chart.dart';
@@ -24,11 +26,24 @@ class _InsightsPageState extends ConsumerState<InsightsPage>
     with WidgetsBindingObserver {
   String? _selectedCategoryName;
   bool _wasPaused = false;
+  bool _smsPermissionMissing = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _checkSmsPermission();
+  }
+
+  Future<void> _checkSmsPermission() async {
+    try {
+      final status = await Permission.sms.status;
+      if (mounted && _smsPermissionMissing != !status.isGranted) {
+        setState(() {
+          _smsPermissionMissing = !status.isGranted;
+        });
+      }
+    } catch (_) {}
   }
 
   @override
@@ -41,10 +56,14 @@ class _InsightsPageState extends ConsumerState<InsightsPage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
       _wasPaused = true;
-    } else if (state == AppLifecycleState.resumed && _wasPaused) {
-      _wasPaused = false;
-      if (mounted && ref.read(mainTabIndexProvider) == 0) {
-        _reloadDashboard();
+    } else if (state == AppLifecycleState.resumed) {
+      // Re-check SMS permission even after inline system permission dialogs
+      _checkSmsPermission();
+      if (_wasPaused) {
+        _wasPaused = false;
+        if (mounted && ref.read(mainTabIndexProvider) == 0) {
+          _reloadDashboard();
+        }
       }
     }
   }
@@ -110,6 +129,54 @@ class _InsightsPageState extends ConsumerState<InsightsPage>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (_smsPermissionMissing)
+                  GestureDetector(
+                    onTap: () async {
+                      await Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => const AppRestrictionsScreen(),
+                        ),
+                      );
+                      _checkSmsPermission();
+                    },
+                    child: Container(
+                      margin: const EdgeInsets.only(bottom: 16),
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE53935)
+                            .withValues(alpha: isDarkMode ? 0.2 : 0.1),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: const Color(0xFFE53935).withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.sms_failed_outlined,
+                            color: Color(0xFFE53935),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              'SMS Auto-Tracking Disabled\nTap to enable SMS & lift Android restrictions',
+                              style: TextStyle(
+                                color: textColor,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                          const Icon(
+                            Icons.chevron_right,
+                            color: Color(0xFFE53935),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
                 // Uncategorized Banner
                 uncategorizedAsync.when(
                   data: (list) {
@@ -963,6 +1030,7 @@ class _InsightsPageState extends ConsumerState<InsightsPage>
             fit: BoxFit.scaleDown,
             child: AnimatedMoneyText(
               amount: amount,
+              showDecimalsIfAny: false,
               selectionKey:
                   'dashboard_total_${currentFilter.name}_$reloadNonce',
               textAlign: TextAlign.center,

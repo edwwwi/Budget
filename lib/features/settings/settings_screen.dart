@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -7,12 +8,14 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/constants.dart';
 import '../../core/services/database_backup_service.dart';
+import '../../core/services/monthly_csv_backup_service.dart';
 import '../../core/theme.dart';
 import '../../data/database/database_helper.dart';
-import '../../data/models/category_model.dart';
 import '../../providers/categories_provider.dart';
+import '../../providers/navigation_provider.dart';
 import '../../providers/transaction_provider.dart';
 import '../../widgets/import_transactions_modal.dart';
+import 'app_restrictions_screen.dart';
 import 'manage_categories_screen.dart';
 
 class SettingsScreen extends ConsumerWidget {
@@ -33,27 +36,8 @@ class SettingsScreen extends ConsumerWidget {
         return;
       }
 
-      final StringBuffer csvBuffer = StringBuffer();
-      csvBuffer.writeln('Date,Amount,Merchant,Type,Category,Note');
-
-      for (var t in transactions) {
-        final category = categories.firstWhere(
-          (c) => c.id == t.categoryId,
-          orElse: () => CategoryModel(
-            id: 6,
-            name: 'Other',
-            icon: '📦',
-            color: '0xFF9E9E9E',
-          ),
-        ).name;
-        final date = DateFormat('yyyy-MM-dd HH:mm:ss').format(t.timestamp);
-        final amount = t.amount.toStringAsFixed(2);
-        final merchant = t.merchant.replaceAll('"', '""');
-        final type = t.type;
-        final note = (t.note ?? '').replaceAll('"', '""');
-
-        csvBuffer.writeln('"$date","$amount","$merchant","$type","$category","$note"');
-      }
+      final String csvContent =
+          buildTransactionsCsvContent(transactions, categories);
 
       final directory = await getTemporaryDirectory();
       final String timestampStr =
@@ -62,7 +46,7 @@ class SettingsScreen extends ConsumerWidget {
           '${directory.path}/transactions_$timestampStr.csv';
       final File file = File(filePath);
 
-      await file.writeAsString(csvBuffer.toString());
+      await file.writeAsString(csvContent);
 
       if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) {
         await SharePlus.instance.share(
@@ -80,31 +64,169 @@ class SettingsScreen extends ConsumerWidget {
     }
   }
 
-  Future<void> _createDatabaseBackup(BuildContext context) async {
+  Future<void> _createAndExportDatabaseBackup(BuildContext context) async {
     try {
-      final dbHelper = DatabaseHelper();
-      final db = await dbHelper.database;
-      final backupPath = await DatabaseBackupService().createVerifiedBackup(
-        db,
-        db.path,
-        force: true,
+      final result = await MonthlyCsvBackupService().createCompleteBackupNow(
+        allowPublicExport: true,
       );
+
       if (!context.mounted) return;
-      if (backupPath != null) {
+      if (result.dbPath == null && result.csvPath == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not create complete backup')),
+        );
+        return;
+      }
+
+      await showDialog<void>(
+        context: context,
+        builder: (dialogCtx) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.shield_outlined, color: Color(0xFF4CAF50)),
+              SizedBox(width: 8),
+              Expanded(child: Text('Complete Backup Saved')),
+            ],
+          ),
+          content: Text(
+            'Backed up ${result.transactionCount} transaction(s) and '
+            '${result.categoryCount} category(s) (including custom categories, icons & monthly limits).\n\n'
+            'Saved directly to Device Storage:\n'
+            '• DB: ${result.dbPath ?? 'Internal archive'}\n'
+            '• CSV: ${result.csvPath ?? 'Internal archive'}\n\n'
+            'Both files in Downloads/TRACKit remain safe even if you uninstall the app.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx),
+              child: const Text('OK'),
+            ),
+            if (result.shareableDbPath != null)
+              ElevatedButton.icon(
+                icon: const Icon(Icons.share),
+                label: const Text('Share / Drive'),
+                onPressed: () async {
+                  Navigator.pop(dialogCtx);
+                  await SharePlus.instance.share(
+                    ShareParams(
+                      files: [XFile(result.shareableDbPath!)],
+                      text: 'TRACKit Full Backup',
+                    ),
+                  );
+                },
+              ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Backup failed: $e')),
+      );
+    }
+  }
+
+  Future<void> _restoreDatabaseBackup(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    try {
+      final picked = await FilePicker.pickFiles(
+        type: FileType.any,
+        allowMultiple: false,
+      );
+      if (picked == null || picked.files.isEmpty) return;
+
+      final pickedFile = picked.files.first;
+      String? sourcePath = pickedFile.path;
+      if (sourcePath == null && pickedFile.bytes != null) {
+        final tmpDir = await getTemporaryDirectory();
+        final tmpFile = File(p.join(tmpDir.path, 'restore_candidate.db'));
+        await tmpFile.writeAsBytes(pickedFile.bytes!);
+        sourcePath = tmpFile.path;
+      }
+
+      if (sourcePath == null) {
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not read the selected file.')),
+        );
+        return;
+      }
+
+      final backupService = DatabaseBackupService();
+      final validation = await backupService.validateBackupFile(sourcePath);
+
+      if (!context.mounted) return;
+      if (!validation.isValid) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Verified backup saved: ${p.basename(backupPath)}'),
+            content: Text(validation.errorMessage ?? 'Invalid backup file.'),
+          ),
+        );
+        return;
+      }
+
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogCtx) => AlertDialog(
+          title: const Text('Restore Database Backup?'),
+          content: Text(
+            'Found ${validation.transactionCount} transaction(s) and '
+            '${validation.categoryCount} category(s) in this backup.\n\n'
+            'A safety snapshot of your current data will be kept first before restoring.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx, false),
+              child: const Text('CANCEL'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.pop(dialogCtx, true),
+              child: const Text('RESTORE'),
+            ),
+          ],
+        ),
+      );
+
+      if (confirmed != true) return;
+
+      final dbHelper = DatabaseHelper();
+      final activeDbPath = await dbHelper.getDatabaseFilePath();
+      final result = await backupService.restoreFromFile(
+        sourcePath: sourcePath,
+        activeDbPath: activeDbPath,
+        closeDb: dbHelper.closeDatabase,
+        openDb: () => dbHelper.database,
+      );
+
+      if (!context.mounted) return;
+      if (result.isValid) {
+        await ref.read(categoriesProvider.notifier).refresh();
+        await ref.read(transactionListProvider.notifier).refresh();
+        ref.read(dashboardReloadNonceProvider.notifier).state++;
+
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Restored ${result.transactionCount} transaction(s) and ${result.categoryCount} category(s).',
+            ),
           ),
         );
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not create database backup')),
+          SnackBar(content: Text(result.errorMessage ?? 'Restore failed.')),
         );
       }
     } catch (e) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Backup failed: $e')),
+        SnackBar(content: Text('Restore failed: $e')),
       );
     }
   }
@@ -187,6 +309,21 @@ class SettingsScreen extends ConsumerWidget {
                 ),
                 _buildSettingsTile(
                   context,
+                  icon: Icons.verified_user_outlined,
+                  title: 'Permissions & App Restrictions',
+                  subtitle:
+                      'Check SMS access, battery unrestricted & Android restricted settings',
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const AppRestrictionsScreen(),
+                      ),
+                    );
+                  },
+                ),
+                _buildSettingsTile(
+                  context,
                   icon: Icons.category,
                   title: 'Manage Categories & Budgets',
                   subtitle: 'Set monthly limits, icons, or add new categories',
@@ -202,7 +339,7 @@ class SettingsScreen extends ConsumerWidget {
                 _buildSettingsTile(
                   context,
                   icon: Icons.upload_file,
-                  title: 'Import Transactions',
+                  title: 'Import Transactions (CSV / JSON)',
                   subtitle:
                       'Restore previous transactions from CSV or JSON file / text',
                   onTap: () {
@@ -212,17 +349,26 @@ class SettingsScreen extends ConsumerWidget {
                 _buildSettingsTile(
                   context,
                   icon: Icons.download,
-                  title: 'Export Transactions',
-                  subtitle: 'Backup your transactions as CSV file',
+                  title: 'Export Transactions (CSV)',
+                  subtitle: 'Share or save your transactions as a CSV file',
                   onTap: () => _exportTransactions(context, ref),
                 ),
                 _buildSettingsTile(
                   context,
                   icon: Icons.shield_outlined,
-                  title: 'Database Snapshot Backup',
-                  subtitle: 'Create a verified local SQLite backup safely',
-                  onTap: () => _createDatabaseBackup(context),
+                  title: 'Save Complete Backup (.db + .csv)',
+                  subtitle:
+                      'Save full DB & CSV (with categories & limits) to Downloads/TRACKit',
+                  onTap: () => _createAndExportDatabaseBackup(context),
                 ),
+                _buildSettingsTile(
+                  context,
+                  icon: Icons.restore_page_outlined,
+                  title: 'Restore Database Backup (.db)',
+                  subtitle: 'Restore full data from a saved .db backup file',
+                  onTap: () => _restoreDatabaseBackup(context, ref),
+                ),
+                const _AutoMonthlyCsvTile(),
               ],
             ),
           ),
@@ -295,6 +441,142 @@ class SettingsScreen extends ConsumerWidget {
           color: colorScheme.onSurfaceVariant,
         ),
         onTap: onTap,
+      ),
+    );
+  }
+}
+
+class _AutoMonthlyCsvTile extends StatefulWidget {
+  const _AutoMonthlyCsvTile();
+
+  @override
+  State<_AutoMonthlyCsvTile> createState() => _AutoMonthlyCsvTileState();
+}
+
+class _AutoMonthlyCsvTileState extends State<_AutoMonthlyCsvTile> {
+  MonthlyCsvBackupInfo? _info;
+  bool _runningNow = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadInfo();
+  }
+
+  Future<void> _loadInfo() async {
+    final info = await MonthlyCsvBackupService().getBackupInfo();
+    if (mounted) {
+      setState(() {
+        _info = info;
+      });
+    }
+  }
+
+  Future<void> _runNow() async {
+    if (_runningNow) return;
+    setState(() => _runningNow = true);
+    final savedPath = await MonthlyCsvBackupService().runMonthlyBackupIfNeeded(
+      allowPublicExport: true,
+      forceNewFile: true,
+    );
+    await _loadInfo();
+    if (!mounted) return;
+    setState(() => _runningNow = false);
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          savedPath != null
+              ? 'Monthly CSV backup saved to $savedPath'
+              : 'No transactions available to back up yet.',
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final isDarkMode = theme.brightness == Brightness.dark;
+    final bool enabled = _info?.enabled ?? true;
+
+    String statusLine =
+        'Automatically backs up all transactions to a new CSV every month (Downloads/TRACKit).';
+    if (_info?.lastSavedLocation != null && _info!.lastSavedLocation!.isNotEmpty) {
+      final dateStr = _info?.lastBackupAt != null
+          ? DateFormat('dd MMM yyyy').format(_info!.lastBackupAt!)
+          : (_info?.lastMonthKey ?? '');
+      statusLine =
+          'Last backup ($dateStr • ${_info?.lastTransactionCount ?? 0} tx):\n${_info!.lastSavedLocation}';
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: theme.cardColor,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDarkMode ? 0.2 : 0.03),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          )
+        ],
+      ),
+      child: Column(
+        children: [
+          SwitchListTile(
+            secondary: Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppColors.primary.withValues(alpha: 0.12),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.event_repeat_rounded,
+                color: AppColors.primary,
+              ),
+            ),
+            title: Text(
+              'Auto Monthly CSV Backup',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: colorScheme.onSurface,
+              ),
+            ),
+            subtitle: Text(
+              statusLine,
+              style: TextStyle(
+                color: colorScheme.onSurfaceVariant,
+                fontSize: 12,
+              ),
+            ),
+            value: enabled,
+            activeThumbColor: AppColors.primary,
+            onChanged: (val) async {
+              await MonthlyCsvBackupService().setEnabled(val);
+              await _loadInfo();
+            },
+          ),
+          Padding(
+            padding: const EdgeInsets.only(left: 16, right: 16, bottom: 10),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: _runningNow ? null : _runNow,
+                icon: _runningNow
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.backup_outlined, size: 16),
+                label: Text(_runningNow ? 'Backing up...' : 'Backup CSV Now'),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

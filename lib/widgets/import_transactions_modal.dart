@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/constants.dart';
 import '../core/services/import_service.dart';
+import '../providers/categories_provider.dart';
 import '../providers/transaction_provider.dart';
 
 void showImportTransactionsModal(BuildContext context, WidgetRef ref) {
@@ -75,7 +76,8 @@ class _ImportTransactionsModalState
 
   void _handleResult(ImportResult result) {
     if (result.success) {
-      // Refresh Riverpod transaction providers immediately
+      // Refresh both categories (custom/limits restored) and transactions immediately
+      ref.read(categoriesProvider.notifier).refresh();
       ref.read(transactionListProvider.notifier).refresh();
 
       Navigator.pop(context);
@@ -91,6 +93,7 @@ class _ImportTransactionsModalState
           ),
           content: Text(
             'Successfully imported ${result.totalImported} transaction(s)!'
+            '${result.categoriesCreated > 0 ? '\nRestored ${result.categoriesCreated} custom category(s).' : ''}'
             '${result.totalSkipped > 0 ? '\n(${result.totalSkipped} duplicate/invalid rows skipped)' : ''}',
           ),
           actions: [

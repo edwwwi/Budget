@@ -19,6 +19,17 @@ class DatabaseHelper {
     return _database!;
   }
 
+  Future<String> getDatabaseFilePath() async {
+    return join(await getDatabasesPath(), 'budgify.db');
+  }
+
+  Future<void> closeDatabase() async {
+    if (_database != null) {
+      await _database!.close();
+      _database = null;
+    }
+  }
+
   Future<Database> _initDatabase() async {
     String path = join(await getDatabasesPath(), 'budgify.db');
 

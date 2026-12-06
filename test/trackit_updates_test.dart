@@ -3,7 +3,10 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:budgify/core/theme.dart';
+import 'package:budgify/core/services/monthly_csv_backup_service.dart';
 import 'package:budgify/core/services/notification_service.dart';
+import 'package:budgify/background/sms_parser.dart';
+import 'package:budgify/data/models/category_model.dart';
 import 'package:budgify/data/models/transaction_model.dart';
 import 'package:budgify/widgets/animated_money_text.dart';
 import 'package:budgify/widgets/monthly_expense_trend_chart.dart';
@@ -294,6 +297,154 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('₹8,012'), findsOneWidget);
       expect(find.byType(ClipRect), findsNothing);
+    });
+  });
+
+  group('Monthly CSV Auto Backup & Category Preservation', () {
+    test('buildTransactionsCsvContent serializes transactions with category metadata and limits', () {
+      final categories = [
+        CategoryModel(
+          id: 1,
+          name: 'Food',
+          icon: '🍔',
+          color: '0xFFFF9800',
+          monthlyLimit: 3000,
+          budgetEnabled: true,
+          isFavorite: true,
+        ),
+        CategoryModel(
+          id: 7,
+          name: 'Medical',
+          icon: '💊',
+          color: '0xFFE91E63',
+          monthlyLimit: 1500,
+          budgetEnabled: true,
+        ),
+      ];
+      final txs = [
+        TransactionModel(
+          id: 10,
+          amount: 450.5,
+          merchant: 'Cafe "Alpha"',
+          timestamp: DateTime(2026, 12, 6, 10, 30, 0),
+          type: 'DEBIT',
+          categoryId: 1,
+          isCategorized: true,
+          smsBody: '',
+          note: 'Coffee',
+        ),
+        TransactionModel(
+          id: 11,
+          amount: 1200,
+          merchant: 'Apollo Pharmacy',
+          timestamp: DateTime(2026, 12, 5, 8, 15, 0),
+          type: 'DEBIT',
+          categoryId: 7,
+          isCategorized: true,
+          smsBody: '',
+        ),
+      ];
+
+      final csv = buildTransactionsCsvContent(txs, categories);
+      final lines = csv.trim().split('\n');
+      expect(lines.length, equals(5)); // Header + 2 tx + 2 category backup lines
+      expect(
+        lines[0].trim(),
+        equals(
+          'Date,Amount,Merchant,Type,Category,Note,CategoryIcon,CategoryColor,MonthlyLimit,BudgetEnabled,IsFavorite',
+        ),
+      );
+      expect(
+        lines[1].trim(),
+        equals(
+          '"2026-12-06 10:30:00","450.50","Cafe ""Alpha""","DEBIT","Food","Coffee","🍔","0xFFFF9800","3000.00","1","1"',
+        ),
+      );
+      expect(
+        lines[2].trim(),
+        equals(
+          '"2026-12-05 08:15:00","1200.00","Apollo Pharmacy","DEBIT","Medical","","💊","0xFFE91E63","1500.00","1","0"',
+        ),
+      );
+      expect(lines[3].trim(), startsWith('"[CATEGORY_BACKUP]","Food","🍔"'));
+      expect(lines[4].trim(), startsWith('"[CATEGORY_BACKUP]","Medical","💊"'));
+    });
+  });
+
+  group('Multi-Bank SMS Parser (SBI, Federal, SIB, PNB, Central Bank)', () {
+    test('Parses exact SBI UPI debit SMS without Rs/INR prefix before amount', () {
+      const sbiSms =
+          'Dear UPI user A/C X0904 debited by 1.00 on date 04Dec26 trf to EDWIN JOY Refno 670450175565 If not u? call-1800111109 for other services-18001234-SBI';
+      final tx = SmsParser.parse(sbiSms, DateTime(2026, 12, 4, 15, 0).millisecondsSinceEpoch);
+
+      expect(tx, isNotNull);
+      expect(tx!.amount, equals(1.00));
+      expect(tx.accountNumber, equals('0904'));
+      expect(tx.merchant, equals('EDWIN JOY'));
+      expect(tx.referenceId, equals('670450175565'));
+      expect(tx.type, equals('DEBIT'));
+    });
+
+    test('Parses exact Central Bank of India (CBoI / CBol) multi-line UPI SMS', () {
+      const cboiSms =
+          'A/c XX3532 debited by Rs. 1.00 via UPI with Ref No.\n670596811337 Total\nBal Rs. 797.51 Clr\nBal Rs. 797.51.\n-CBol';
+      final tx = SmsParser.parse(cboiSms, DateTime(2026, 12, 5, 11, 20).millisecondsSinceEpoch);
+
+      expect(tx, isNotNull);
+      expect(tx!.amount, equals(1.00));
+      expect(tx.accountNumber, equals('3532'));
+      expect(tx.referenceId, equals('670596811337'));
+      expect(tx.balance, equals(797.51));
+      expect(tx.merchant, equals('UPI Payment'));
+    });
+
+    test('Parses Federal Bank, SIB, and PNB SMS formats and auto-categorizes known merchants', () {
+      // Federal Bank
+      const fedSms =
+          'Your Ac XXXXXX1234 is debited with INR 500.00 on 12-Feb-25. Info: UPI/12345/SWIGGY. Bal: INR 10000.00';
+      final fedTx = SmsParser.parse(fedSms, 1739350000000);
+      expect(fedTx, isNotNull);
+      expect(fedTx!.amount, equals(500.00));
+      expect(fedTx.merchant, equals('SWIGGY'));
+      expect(fedTx.isCategorized, isTrue);
+      expect(fedTx.categoryId, equals(1)); // Food
+
+      // South Indian Bank (SIB)
+      const sibSms =
+          'Your A/c X4321 is debited with Rs. 250.00 on 04-12-2026 towards UPI/P2M/987654321/INDIAN OIL. Avl Bal Rs. 4000.00. -SIB';
+      final sibTx = SmsParser.parse(sibSms, 1764840000000);
+      expect(sibTx, isNotNull);
+      expect(sibTx!.amount, equals(250.00));
+      expect(sibTx.accountNumber, equals('4321'));
+      expect(sibTx.merchant, equals('INDIAN OIL'));
+      expect(sibTx.isCategorized, isTrue);
+      expect(sibTx.categoryId, equals(2)); // Petrol
+
+      // Punjab National Bank (PNB)
+      const pnbSms =
+          'Your A/c XX8765 is debited with Rs. 450.00 on 04-12-2026 thru UPI/123456789012 to ZOMATO. Bal: Rs. 5200.00. -PNB';
+      final pnbTx = SmsParser.parse(pnbSms, 1764840000000);
+      expect(pnbTx, isNotNull);
+      expect(pnbTx!.amount, equals(450.00));
+      expect(pnbTx.accountNumber, equals('8765'));
+      expect(pnbTx.merchant, equals('ZOMATO'));
+      expect(pnbTx.isCategorized, isTrue);
+      expect(pnbTx.categoryId, equals(1)); // Food
+    });
+
+    test('Ignores OTPs, reminders, and incoming credit/refund SMS', () {
+      expect(
+        SmsParser.parse('OTP 445566 for transaction of Rs. 500 at Amazon. Do not share.', 1764840000000),
+        isNull,
+      );
+      expect(
+        SmsParser.parse('Your A/c X0904 is credited with Rs. 1,000.00 on 04Dec26 -SBI', 1764840000000),
+        isNull,
+      );
+      expect(
+        SmsParser.parse('Refund of Rs 250.00 processed to your A/c XX1234.', 1764840000000),
+        isNull,
+      );
     });
   });
 }

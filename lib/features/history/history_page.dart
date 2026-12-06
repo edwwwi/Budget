@@ -9,6 +9,7 @@ import '../../providers/navigation_provider.dart';
 import '../../providers/transaction_provider.dart';
 import '../../providers/categories_provider.dart';
 import '../../core/constants.dart';
+import '../../core/services/monthly_csv_backup_service.dart';
 import '../../core/services/notification_service.dart';
 import '../../data/models/transaction_model.dart';
 import '../../data/models/category_model.dart';
@@ -76,27 +77,8 @@ class _HistoryPageState extends ConsumerState<HistoryPage>
         return;
       }
 
-      final StringBuffer csvBuffer = StringBuffer();
-      csvBuffer.writeln('Date,Amount,Merchant,Type,Category,Note');
-
-      for (var t in transactions) {
-        final category = categories.firstWhere(
-          (c) => c.id == t.categoryId,
-          orElse: () => CategoryModel(
-            id: 6,
-            name: 'Other',
-            icon: '📦',
-            color: '0xFF9E9E9E',
-          ),
-        ).name;
-        final date = DateFormat('yyyy-MM-dd HH:mm:ss').format(t.timestamp);
-        final amount = t.amount.toStringAsFixed(2);
-        final merchant = t.merchant.replaceAll('"', '""');
-        final type = t.type;
-        final note = (t.note ?? '').replaceAll('"', '""');
-
-        csvBuffer.writeln('"$date","$amount","$merchant","$type","$category","$note"');
-      }
+      final String csvContent =
+          buildTransactionsCsvContent(transactions, categories);
 
       final directory = await getTemporaryDirectory();
       final String timestampStr =
@@ -105,7 +87,7 @@ class _HistoryPageState extends ConsumerState<HistoryPage>
           '${directory.path}/transactions_$timestampStr.csv';
       final File file = File(filePath);
 
-      await file.writeAsString(csvBuffer.toString());
+      await file.writeAsString(csvContent);
 
       if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) {
         await SharePlus.instance.share(

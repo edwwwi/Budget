@@ -123,6 +123,22 @@ class NotificationService {
     if (androidImplementation != null) {
       await androidImplementation.createNotificationChannel(
         const AndroidNotificationChannel(
+          'budgify_channel_id',
+          'Budify Transactions',
+          description: 'Notifications for detected transactions',
+          importance: Importance.max,
+        ),
+      );
+      await androidImplementation.createNotificationChannel(
+        const AndroidNotificationChannel(
+          'daily_summary_id',
+          'Daily Summary',
+          description: 'Daily expense summary at 11 PM',
+          importance: Importance.max,
+        ),
+      );
+      await androidImplementation.createNotificationChannel(
+        const AndroidNotificationChannel(
           BudgetService.channelId,
           BudgetService.channelName,
           description: BudgetService.channelDescription,

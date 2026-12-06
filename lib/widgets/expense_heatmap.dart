@@ -74,6 +74,7 @@ class ExpenseHeatmap extends ConsumerWidget {
                   const SizedBox(height: 4),
                   AnimatedMoneyText(
                     amount: totalSpent,
+                    showDecimalsIfAny: false,
                     selectionKey:
                         'heatmap_${targetDate.year}_${targetDate.month}_$reloadNonce',
                     style: TextStyle(

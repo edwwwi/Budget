@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
+import 'package:sqflite/sqflite.dart';
 import '../../data/database/database_helper.dart';
 import 'budget_service.dart';
 
@@ -11,12 +12,14 @@ class ImportResult {
   final bool success;
   final int totalImported;
   final int totalSkipped;
+  final int categoriesCreated;
   final String? errorMessage;
 
   ImportResult({
     required this.success,
     required this.totalImported,
     required this.totalSkipped,
+    this.categoriesCreated = 0,
     this.errorMessage,
   });
 }
@@ -26,6 +29,17 @@ class TransactionImportService {
       TransactionImportService._internal();
   factory TransactionImportService() => _instance;
   TransactionImportService._internal();
+
+  static const List<String> _fallbackColors = [
+    '0xFFE91E63',
+    '0xFF3F51B5',
+    '0xFF00BCD4',
+    '0xFF8BC34A',
+    '0xFFFF5722',
+    '0xFF795548',
+    '0xFF607D8B',
+    '0xFF6C63FF',
+  ];
 
   /// Prompts user to pick a CSV or JSON file and imports transactions.
   Future<ImportResult> pickAndImportFile() async {
@@ -67,7 +81,7 @@ class TransactionImportService {
     }
   }
 
-  /// Parses CSV or JSON text and imports transactions into SQLite.
+  /// Parses CSV or JSON text and imports transactions + categories into SQLite.
   Future<ImportResult> importFromString(String content) async {
     final trimmed = content.trim();
     if (trimmed.isEmpty) {
@@ -84,6 +98,74 @@ class TransactionImportService {
     } else {
       return await _importFromCsv(trimmed);
     }
+  }
+
+  Future<(int, int)> _ensureCategoryExists({
+    required Transaction txn,
+    required Map<String, int> categoryNameToId,
+    required String rawName,
+    String? icon,
+    String? color,
+    double? monthlyLimit,
+    bool? budgetEnabled,
+    bool? isFavorite,
+    int colorSeed = 0,
+  }) async {
+    final trimmedName = rawName.trim();
+    if (trimmedName.isEmpty) {
+      return (categoryNameToId['other'] ?? 6, 0);
+    }
+
+    final key = trimmedName.toLowerCase();
+    final existingId = categoryNameToId[key];
+    final now = DateTime.now().toIso8601String();
+
+    if (existingId != null) {
+      // Update metadata if explicitly provided from backup
+      final Map<String, Object?> updates = {};
+      if (monthlyLimit != null && monthlyLimit > 0) {
+        updates['monthly_limit'] = monthlyLimit;
+        updates['budget_enabled'] = (budgetEnabled ?? true) ? 1 : 0;
+      }
+      if (isFavorite != null && isFavorite) {
+        updates['is_favorite'] = 1;
+      }
+      if (updates.isNotEmpty) {
+        updates['updated_at'] = now;
+        await txn.update(
+          'categories',
+          updates,
+          where: 'id = ?',
+          whereArgs: [existingId],
+        );
+      }
+      return (existingId, 0);
+    }
+
+    // Create missing custom category cleanly so transactions never fall back to Other!
+    final pickedColor = (color != null && color.trim().startsWith('0x'))
+        ? color.trim()
+        : _fallbackColors[colorSeed % _fallbackColors.length];
+    final pickedIcon = (icon != null && icon.trim().isNotEmpty)
+        ? icon.trim()
+        : '🏷️';
+
+    final newId = await txn.insert('categories', {
+      'name': trimmedName,
+      'icon': pickedIcon,
+      'color': pickedColor,
+      'is_default': 0,
+      'is_favorite': (isFavorite ?? false) ? 1 : 0,
+      'monthly_limit': (monthlyLimit != null && monthlyLimit > 0) ? monthlyLimit : null,
+      'budget_enabled': (budgetEnabled == true && monthlyLimit != null && monthlyLimit > 0) ? 1 : 0,
+      'budget_alert_state': 'NONE',
+      'budget_alert_month': null,
+      'created_at': now,
+      'updated_at': now,
+    });
+
+    categoryNameToId[key] = newId;
+    return (newId, 1);
   }
 
   Future<ImportResult> _importFromCsv(String csvContent) async {
@@ -105,13 +187,17 @@ class TransactionImportService {
         for (var c in categories) c.name.toLowerCase().trim(): c.id ?? 6,
       };
 
-      // Identify header columns
       int dateIndex = -1;
       int amountIndex = -1;
       int merchantIndex = -1;
       int typeIndex = -1;
       int categoryIndex = -1;
       int noteIndex = -1;
+      int catIconIndex = -1;
+      int catColorIndex = -1;
+      int limitIndex = -1;
+      int budgetEnabledIndex = -1;
+      int favoriteIndex = -1;
 
       int startIndex = 0;
       final firstLineParsed = _parseCsvLine(lines.first);
@@ -129,17 +215,29 @@ class TransactionImportService {
           merchantIndex = i;
         } else if (col.contains('type')) {
           typeIndex = i;
-        } else if (col.contains('category')) {
+        } else if (col == 'category' || col == 'category name') {
           categoryIndex = i;
         } else if (col.contains('note')) {
           noteIndex = i;
+        } else if (col.contains('categoryicon')) {
+          catIconIndex = i;
+        } else if (col.contains('categorycolor')) {
+          catColorIndex = i;
+        } else if (col.contains('monthlylimit')) {
+          limitIndex = i;
+        } else if (col.contains('budgetenabled')) {
+          budgetEnabledIndex = i;
+        } else if (col.contains('isfavorite')) {
+          favoriteIndex = i;
+        } else if (col.contains('category') && categoryIndex == -1) {
+          categoryIndex = i;
         }
       }
 
-      final bool hasHeader = dateIndex != -1 || amountIndex != -1 || merchantIndex != -1;
+      final bool hasHeader =
+          dateIndex != -1 || amountIndex != -1 || merchantIndex != -1;
       if (hasHeader) {
         startIndex = 1;
-        // Fallbacks if some headers were missing
         if (dateIndex == -1) dateIndex = 0;
         if (amountIndex == -1) amountIndex = 1;
         if (merchantIndex == -1) merchantIndex = 2;
@@ -147,7 +245,6 @@ class TransactionImportService {
         if (categoryIndex == -1) categoryIndex = 4;
         if (noteIndex == -1) noteIndex = 5;
       } else {
-        // Assume default Budify CSV layout: Date, Amount, Merchant, Type, Category, Note
         dateIndex = 0;
         amountIndex = 1;
         merchantIndex = 2;
@@ -158,13 +255,52 @@ class TransactionImportService {
 
       int importedCount = 0;
       int skippedCount = 0;
+      int categoriesCreated = 0;
 
       await db.transaction((txn) async {
+        // Pass 1: Restore explicit [CATEGORY_BACKUP] rows first (includes 0-tx categories & limits)
+        for (int i = startIndex; i < lines.length; i++) {
+          final line = lines[i].trim();
+          if (line.isEmpty) continue;
+          final fields = _parseCsvLine(line);
+          if (fields.isEmpty) continue;
+
+          final marker = fields[0].replaceAll('"', '').trim();
+          if (marker == '[CATEGORY_BACKUP]' && fields.length >= 2) {
+            final name = fields[1].replaceAll('"', '').trim();
+            final icon = fields.length > 2 ? fields[2].replaceAll('"', '').trim() : null;
+            final color = fields.length > 3 ? fields[3].replaceAll('"', '').trim() : null;
+            final limitStr = fields.length > 4 ? fields[4].replaceAll('"', '').trim() : '';
+            final limitVal = double.tryParse(limitStr);
+            final budgetEnabled = fields.length > 5 && fields[5].replaceAll('"', '').trim() == '1';
+            final isFav = fields.length > 6 && fields[6].replaceAll('"', '').trim() == '1';
+
+            final res = await _ensureCategoryExists(
+              txn: txn,
+              categoryNameToId: categoryNameToId,
+              rawName: name,
+              icon: icon,
+              color: color,
+              monthlyLimit: limitVal,
+              budgetEnabled: budgetEnabled,
+              isFavorite: isFav,
+              colorSeed: categoriesCreated,
+            );
+            categoriesCreated += res.$2;
+          }
+        }
+
+        // Pass 2: Import transaction rows and auto-create any missing custom categories
         for (int i = startIndex; i < lines.length; i++) {
           final line = lines[i].trim();
           if (line.isEmpty) continue;
 
           final fields = _parseCsvLine(line);
+          if (fields.isNotEmpty &&
+              fields[0].replaceAll('"', '').trim() == '[CATEGORY_BACKUP]') {
+            continue;
+          }
+
           if (fields.length <= amountIndex) {
             skippedCount++;
             continue;
@@ -181,18 +317,15 @@ class TransactionImportService {
             continue;
           }
 
-          // Parse Date
           final dateStr = (dateIndex < fields.length)
               ? fields[dateIndex].replaceAll('"', '').trim()
               : '';
           final DateTime timestamp = _parseDateTime(dateStr);
 
-          // Merchant
           final merchant = (merchantIndex < fields.length)
               ? fields[merchantIndex].replaceAll('"', '').trim()
               : 'Unknown';
 
-          // Type
           String type = 'DEBIT';
           if (typeIndex < fields.length) {
             final t = fields[typeIndex].replaceAll('"', '').trim().toUpperCase();
@@ -201,23 +334,54 @@ class TransactionImportService {
             }
           }
 
-          // Category
           String categoryName = 'Other';
           if (categoryIndex < fields.length) {
             final rawCat = fields[categoryIndex].replaceAll('"', '').trim();
             if (rawCat.isNotEmpty) categoryName = rawCat;
           }
-          final int categoryId =
-              categoryNameToId[categoryName.toLowerCase().trim()] ?? 6;
 
-          // Note
+          final bool isUncat = categoryName.toLowerCase() == 'uncategorized';
+          int categoryId = categoryNameToId['other'] ?? 6;
+          if (!isUncat) {
+            final String? colIcon = (catIconIndex != -1 && catIconIndex < fields.length)
+                ? fields[catIconIndex].replaceAll('"', '').trim()
+                : null;
+            final String? colColor = (catColorIndex != -1 && catColorIndex < fields.length)
+                ? fields[catColorIndex].replaceAll('"', '').trim()
+                : null;
+            final double? colLimit = (limitIndex != -1 && limitIndex < fields.length)
+                ? double.tryParse(fields[limitIndex].replaceAll('"', '').trim())
+                : null;
+            final bool? colEnabled =
+                (budgetEnabledIndex != -1 && budgetEnabledIndex < fields.length)
+                    ? fields[budgetEnabledIndex].replaceAll('"', '').trim() == '1'
+                    : null;
+            final bool? colFav =
+                (favoriteIndex != -1 && favoriteIndex < fields.length)
+                    ? fields[favoriteIndex].replaceAll('"', '').trim() == '1'
+                    : null;
+
+            final ensured = await _ensureCategoryExists(
+              txn: txn,
+              categoryNameToId: categoryNameToId,
+              rawName: categoryName,
+              icon: colIcon,
+              color: colColor,
+              monthlyLimit: colLimit,
+              budgetEnabled: colEnabled,
+              isFavorite: colFav,
+              colorSeed: categoriesCreated,
+            );
+            categoryId = ensured.$1;
+            categoriesCreated += ensured.$2;
+          }
+
           String? note;
           if (noteIndex < fields.length) {
             note = fields[noteIndex].replaceAll('"', '').trim();
             if (note.isEmpty) note = null;
           }
 
-          // Generate hash for deduplication
           final rawHash =
               '${amount}_${type}_${merchant}_${timestamp.millisecondsSinceEpoch}';
           final hash = sha256.convert(utf8.encode(rawHash)).toString();
@@ -239,7 +403,7 @@ class TransactionImportService {
             'timestamp': timestamp.toIso8601String(),
             'type': type,
             'category_id': categoryId,
-            'is_categorized': 1,
+            'is_categorized': isUncat ? 0 : 1,
             'sms_body': '',
             'source': 'IMPORT',
             'sms_hash': hash,
@@ -252,13 +416,13 @@ class TransactionImportService {
         }
       });
 
-      // Recalculate category budget limits after import
       await BudgetService().checkAllBudgetLimits(db: db);
 
       return ImportResult(
         success: true,
         totalImported: importedCount,
         totalSkipped: skippedCount,
+        categoriesCreated: categoriesCreated,
       );
     } catch (e, stack) {
       debugPrint('Error parsing CSV: $e\n$stack');
@@ -283,6 +447,7 @@ class TransactionImportService {
 
       int importedCount = 0;
       int skippedCount = 0;
+      int categoriesCreated = 0;
 
       await db.transaction((txn) async {
         for (var item in list) {
@@ -300,18 +465,26 @@ class TransactionImportService {
           }
 
           final merchant = item['merchant']?.toString() ?? 'Unknown';
-          final timestampStr = item['timestamp']?.toString() ?? item['date']?.toString() ?? '';
+          final timestampStr =
+              item['timestamp']?.toString() ?? item['date']?.toString() ?? '';
           final timestamp = _parseDateTime(timestampStr);
           final type = (item['type']?.toString().toUpperCase() == 'CREDIT')
               ? 'CREDIT'
               : 'DEBIT';
 
           final catStr = item['category']?.toString() ?? '';
-          int categoryId = 6;
-          if (item['category_id'] != null) {
+          int categoryId = categoryNameToId['other'] ?? 6;
+          if (catStr.isNotEmpty) {
+            final res = await _ensureCategoryExists(
+              txn: txn,
+              categoryNameToId: categoryNameToId,
+              rawName: catStr,
+              colorSeed: categoriesCreated,
+            );
+            categoryId = res.$1;
+            categoriesCreated += res.$2;
+          } else if (item['category_id'] != null) {
             categoryId = (item['category_id'] as num).toInt();
-          } else if (catStr.isNotEmpty) {
-            categoryId = categoryNameToId[catStr.toLowerCase().trim()] ?? 6;
           }
 
           final note = item['note']?.toString();
@@ -356,21 +529,24 @@ class TransactionImportService {
         success: true,
         totalImported: importedCount,
         totalSkipped: skippedCount,
+        categoriesCreated: categoriesCreated,
       );
-    } catch (e) {
+    } catch (e, stack) {
+      debugPrint('Error parsing JSON: $e\n$stack');
       return ImportResult(
         success: false,
         totalImported: 0,
         totalSkipped: 0,
-        errorMessage: 'JSON parse error: $e',
+        errorMessage: 'JSON format error: $e',
       );
     }
   }
 
   DateTime _parseDateTime(String dateStr) {
     if (dateStr.isEmpty) return DateTime.now();
-    final direct = DateTime.tryParse(dateStr);
-    if (direct != null) return direct;
+
+    final iso = DateTime.tryParse(dateStr);
+    if (iso != null) return iso;
 
     final formats = [
       'yyyy-MM-dd HH:mm:ss',
@@ -403,7 +579,7 @@ class TransactionImportService {
       if (char == '"') {
         if (inQuotes && i + 1 < line.length && line[i + 1] == '"') {
           current.write('"');
-          i++; // skip escaped quote
+          i++;
         } else {
           inQuotes = !inQuotes;
         }

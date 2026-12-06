@@ -21,6 +21,20 @@ class DatabaseIntegrityReport {
   });
 }
 
+class BackupValidationResult {
+  final bool isValid;
+  final int transactionCount;
+  final int categoryCount;
+  final String? errorMessage;
+
+  const BackupValidationResult({
+    required this.isValid,
+    this.transactionCount = 0,
+    this.categoryCount = 0,
+    this.errorMessage,
+  });
+}
+
 class DatabaseBackupService {
   static final DatabaseBackupService _instance = DatabaseBackupService._internal();
   factory DatabaseBackupService() => _instance;
@@ -108,6 +122,105 @@ class DatabaseBackupService {
     } catch (e) {
       debugPrint('DatabaseBackupService: Backup failed safely: $e');
       return null;
+    }
+  }
+
+  /// Validates an external `.db` file to verify it is a readable TRACKit SQLite
+  /// database containing `transactions` and `categories` tables.
+  Future<BackupValidationResult> validateBackupFile(String filePath) async {
+    Database? db;
+    try {
+      final file = File(filePath);
+      if (!await file.exists() || await file.length() == 0) {
+        return const BackupValidationResult(
+          isValid: false,
+          errorMessage: 'Selected file is missing or empty.',
+        );
+      }
+
+      db = await openReadOnlyDatabase(filePath);
+      final tables = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('transactions', 'categories')",
+      );
+      if (tables.length < 2) {
+        return const BackupValidationResult(
+          isValid: false,
+          errorMessage: 'This file is not a valid TRACKit database backup.',
+        );
+      }
+
+      final counts = await _readCounts(db);
+      return BackupValidationResult(
+        isValid: true,
+        transactionCount: counts['transactions'] as int? ?? 0,
+        categoryCount: counts['categories'] as int? ?? 0,
+      );
+    } catch (e) {
+      return BackupValidationResult(
+        isValid: false,
+        errorMessage: 'Could not read database file: $e',
+      );
+    } finally {
+      await db?.close();
+    }
+  }
+
+  /// Safely restores a validated `.db` backup file over the active database path.
+  /// Creates a safety snapshot of the active DB before replacing.
+  Future<BackupValidationResult> restoreFromFile({
+    required String sourcePath,
+    required String activeDbPath,
+    required Future<void> Function() closeDb,
+    required Future<Database> Function() openDb,
+  }) async {
+    final validation = await validateBackupFile(sourcePath);
+    if (!validation.isValid) {
+      return validation;
+    }
+
+    try {
+      // Safety snapshot of current active DB before replacing
+      try {
+        final currentDb = await openDb();
+        await createVerifiedBackup(currentDb, activeDbPath, force: true);
+      } catch (_) {}
+
+      await closeDb();
+
+      final tempRestorePath = '$activeDbPath.restore_tmp';
+      final tempFile = File(tempRestorePath);
+      if (await tempFile.exists()) {
+        await tempFile.delete();
+      }
+      await File(sourcePath).copy(tempRestorePath);
+
+      // Remove stale SQLite WAL/SHM/journal sidecar files so old journal isn't replayed
+      for (final suffix in ['-wal', '-shm', '-journal']) {
+        final sidecar = File('$activeDbPath$suffix');
+        if (await sidecar.exists()) {
+          await sidecar.delete();
+        }
+      }
+
+      final activeFile = File(activeDbPath);
+      if (await activeFile.exists()) {
+        await activeFile.delete();
+      }
+      await tempFile.rename(activeDbPath);
+
+      final reopenedDb = await openDb();
+      final actualCounts = await _readCounts(reopenedDb);
+
+      return BackupValidationResult(
+        isValid: true,
+        transactionCount: actualCounts['transactions'] as int? ?? 0,
+        categoryCount: actualCounts['categories'] as int? ?? 0,
+      );
+    } catch (e) {
+      return BackupValidationResult(
+        isValid: false,
+        errorMessage: 'Restore failed: $e',
+      );
     }
   }
 
